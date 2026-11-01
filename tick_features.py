@@ -1,20 +1,6 @@
 
 
 
-
-"""
-Stage 1 — Tick-Level Feature Engineering
-
-Loads the raw Parquet checkpoint (DuckDB-cleaned EURUSD quote ticks),
-computes 15 tick-level microstructure features + session_date,
-validates, and saves a monthly-partitioned Parquet checkpoint.
-
-Input:  MICRO_TICKS_DIR / "{asset}_raw_ticks.parquet"
-Output: MICRO_TICKS_DIR / "{asset}_ticks_enriched" / "YYYY-MM.parquet"
-
-All configuration is imported from config.py. No hardcoded paths.
-"""
-
 from __future__ import annotations
 
 import time
@@ -31,7 +17,26 @@ from config import (
 
 
 
-# --------------------------------------------------------------------------------------------- 1. Constants & Schema
+
+
+
+# Stage 1 — Tick-Level Feature Engineering
+
+
+"""
+Loads the raw Parquet checkpoint (DuckDB-cleaned EURUSD quote ticks),
+computes 15 tick-level microstructure features + session_date,
+validates, and saves a monthly-partitioned Parquet checkpoint.
+
+Input:  MICRO_TICKS_DIR / "{asset}_raw_ticks.parquet"
+Output: MICRO_TICKS_DIR / "{asset}_ticks_enriched" / "YYYY-MM.parquet"
+
+All configuration is imported from config.py. No hardcoded paths.
+"""
+
+
+
+# ====================================================================================== 1. Constants & Schema
 
 
 # Canonical tick feature columns (15 total, in order)
@@ -64,7 +69,7 @@ REQUIRED_RAW_COLUMNS: list[str] = [
 
 
 
-# --------------------------------------------------------------------------------------------- 2. Data Loading
+# ====================================================================================== 2. Data Loading
 
 
 
@@ -121,7 +126,7 @@ def load_raw_ticks(asset: str) -> pl.LazyFrame:
 
 
 
-# --------------------------------------------------------------------------------------------- 3. Tick Feature Computation
+# ====================================================================================== 3. Tick Feature Computation
 
 
 def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
@@ -312,7 +317,7 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
 
 
 
-# --------------------------------------------------------------------------------------------- 4. Validation
+# ====================================================================================== 4. Validation
 
 
 def validate_ticks(df: pl.DataFrame) -> None:
@@ -383,7 +388,7 @@ def validate_ticks(df: pl.DataFrame) -> None:
 
 
 
-# --------------------------------------------------------------------------------------------- 5. Save Checkpoint & Stream Processing
+# ====================================================================================== 5. Save Checkpoint & Stream Processing
 
 
 def process_and_save_by_month(asset: str) -> None:
@@ -444,7 +449,7 @@ def process_and_save_by_month(asset: str) -> None:
     print(f"\n[Stage 1] All months saved! Total ticks processed: {total_ticks_processed:,}")
 
 
-# --------------------------------------------------------------------------------------------- 6. Main
+# ====================================================================================== 6. Main
 
 
 def main() -> None:
