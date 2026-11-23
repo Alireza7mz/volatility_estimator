@@ -129,6 +129,9 @@ def load_raw_ticks(asset: str) -> pl.LazyFrame:
 # ====================================================================================== 3. Tick Feature Computation
 
 
+
+
+
 def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
     """
     Compute the 15 tick-level features + session_date.
@@ -137,7 +140,7 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
         a) Sort by timestamp ascending; deduplicate.
         b) Sanity filter: ask > bid > 0 and sizes > 0.
         c) Compute 15 vectorized features (no row loops).
-        d) Compute session_date (NY 17:00 ET boundary).
+        d) Compute FX-aware session_date (NY 17:00 ET boundary).
 
     Args:
         lf: LazyFrame with the 5 raw columns.
@@ -157,6 +160,20 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
         & (pl.col("bid_price") > 0)
         & (pl.col("bid_size") > 0)
         & (pl.col("ask_size") > 0)
+    )
+        # ── (b2) Drop closed-market quotes (Fri >= 17:00 ET through Sun < 17:00 ET) ──
+    _et = (
+        pl.col("timestamp")
+        .dt.replace_time_zone("UTC")
+        .dt.convert_time_zone(SESSION_TZ)
+        .dt.replace_time_zone(None)
+    )
+    lf = lf.filter(
+        ~(
+            ((_et.dt.weekday() == 5) & (_et.dt.hour() >= SESSION_CUTOFF_HOUR))
+            | (_et.dt.weekday() == 6)
+            | ((_et.dt.weekday() == 7) & (_et.dt.hour() < SESSION_CUTOFF_HOUR))
+        )
     )
 
     # ── (c) Compute 15 features ─────────────────────────────────────────────
@@ -264,21 +281,15 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
         pl.col("_tick_dir_raw").forward_fill().fill_null(1).alias("tick_direction")
     )
 
-    # ── (d) Session assignment ──────────────────────────────────────────────
+    # ── (d) Session assignment (FX-week aware) ──────────────────────────────
     #
-    # Session: [17:00 ET on day D-1, 17:00 ET on day D)
-    # session_date = D (the day the session closes)
+    # FX week: Sunday 17:00 ET -> Friday 17:00 ET.
+    # Weekend ticks (Sat, Sun before 17:00) belong to Monday's session.
+    # Friday ticks at/after 17:00 are the last of Friday's session.
     #
-    # A tick at exactly 17:00:00.000 ET belongs to the NEW session.
-    #
-    # Rules:
-    #   - If ET hour <  17  -> session_date = ET date         (inside session closing today)
-    #   - If ET hour >= 17  -> session_date = ET date + 1 day (new session just started)
-    #
-    # Note: timestamp is stored as Datetime without timezone (UTC wall-clock time).
-    # We must attach UTC, convert to ET, then strip the timezone to get
-    # local ET wall-clock hours for dt.hour().
-    #
+    # Note: timestamp is stored as naive UTC.
+    # We attach UTC, convert to ET, and strip the timezone to get local ET hour.
+    
     lf = lf.with_columns(
         pl.col("timestamp")
         .dt.replace_time_zone("UTC")
@@ -286,10 +297,41 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
         .dt.replace_time_zone(None)
         .alias("_ts_local")
     )
+
+    # Extract ET date, hour, and weekday as helper columns
     lf = lf.with_columns(
-        pl.when(pl.col("_ts_local").dt.hour() >= SESSION_CUTOFF_HOUR)
-        .then(pl.col("_ts_local").dt.date() + pl.duration(days=1))
-        .otherwise(pl.col("_ts_local").dt.date())
+        pl.col("_ts_local").dt.date().alias("_et_date"),
+        pl.col("_ts_local").dt.hour().alias("_et_hour"),
+        pl.col("_ts_local").dt.weekday().alias("_et_weekday"),  # Mon=1..Sun=7
+    )
+
+    # Build session_date with FX-week awareness
+    lf = lf.with_columns(
+        pl.when(
+            # Saturday -> Monday (weekend ticks)
+            pl.col("_et_weekday") == 6
+        )
+        .then(pl.col("_et_date") + pl.duration(days=2))
+        
+        .when(
+            # Sunday before 17:00 -> Monday (pre-market ticks)
+            (pl.col("_et_weekday") == 7) & (pl.col("_et_hour") < SESSION_CUTOFF_HOUR)
+        )
+        .then(pl.col("_et_date") + pl.duration(days=1))
+        
+        .when(
+            # Friday at/after 17:00 -> stays Friday (market closed)
+            (pl.col("_et_weekday") == 5) & (pl.col("_et_hour") >= SESSION_CUTOFF_HOUR)
+        )
+        .then(pl.col("_et_date"))
+        
+        .when(
+            # All other days at/after 17:00 -> next day
+            pl.col("_et_hour") >= SESSION_CUTOFF_HOUR
+        )
+        .then(pl.col("_et_date") + pl.duration(days=1))
+        
+        .otherwise(pl.col("_et_date"))
         .alias("session_date")
     )
 
@@ -304,16 +346,19 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
     )
 
     # ── Cleanup + column order ──────────────────────────────────────────────
+    # We also drop the ET helper columns created in the session_date block.
 
     lf = lf.drop([
         "_bid_price_prev", "_ask_price_prev", "_bid_size_prev", "_ask_size_prev",
         "_e_bid", "_e_ask", "_log_micro", "_tick_return_raw", "_tick_dir_raw",
-        "_ts_local",
+        "_ts_local", "_et_date", "_et_hour", "_et_weekday",
     ])
 
     lf = lf.select(TICK_FEATURE_COLUMNS + ["session_date"])
 
     return lf
+
+
 
 
 

@@ -10,8 +10,8 @@ Mode 2 (Dynamic): Custom-size buckets, continuous from dataset start.
 
 Input:  MICRO_TICKS_DIR / "{asset}_ticks_enriched" / "YYYY-MM.parquet"
 Output:
-    - Fixed:   MATRICES_DIR / "volume_buckets_1B" / "{asset}_volume_buckets_1B_YYYY-MM.parquet"
-    - Dynamic: MATRICES_DIR / "volume_buckets_dynamic_{size}M" / "{asset}_volume_buckets_dynamic_{size}M.parquet"
+    - Fixed:   RESAMPLED_DIR / "volume_buckets_1B" / "{asset}_volume_buckets_1B_YYYY-MM.parquet"
+    - Dynamic: RESAMPLED_DIR / "volume_buckets_dynamic_{size}M" / "{asset}_volume_buckets_dynamic_{size}M.parquet"
 
 All configuration is imported from config.py. No hardcoded paths.
 """
@@ -26,15 +26,16 @@ import polars as pl
 from config import (
     ASSETS,
     MICRO_TICKS_DIR,
-    MATRICES_DIR,
+    RESAMPLED_DIR,
     VOLUME_BAR_SIZE,
     VOLUME_BAR_DYNAMIC_SIZE,
 )
 
 
-# ----------------------------------------------------------------------------
-# 1. Constants & Schema
-# ----------------------------------------------------------------------------
+
+# 
+# ============================================================================= 1. Constants & Schema
+
 
 BAR_SCHEMA: list[str] = [
     "bar_id",
@@ -101,9 +102,11 @@ _BAR_AGGREGATIONS: list[pl.Expr] = [
 ]
 
 
-# ----------------------------------------------------------------------------
-# 2. Data Loading
-# ----------------------------------------------------------------------------
+
+
+# ============================================================================= 2. Data Loading
+
+
 
 def load_enriched_ticks(asset: str) -> pl.LazyFrame:
     """Load all monthly enriched tick files for the given asset."""
@@ -123,9 +126,11 @@ def load_enriched_ticks(asset: str) -> pl.LazyFrame:
     return lf
 
 
-# ----------------------------------------------------------------------------
-# 3. Shared Bar Construction Helpers
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 3. Shared Bar Construction Helpers
+
+
+
 
 def _add_derived_columns(bars: pl.LazyFrame) -> pl.LazyFrame:
     """Add derived columns (duration, abs_ofi, volume_delta, vwap, rv, std_spread)."""
@@ -198,9 +203,10 @@ def _assign_bar_ids(lf: pl.LazyFrame, bar_size: float, group_col: str | None = N
     return lf
 
 
-# ----------------------------------------------------------------------------
-# 4. Mode 1: Fixed 1B Volume Bars with Monthly Reset
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 4. Mode 1: Fixed 1B Volume Bars with Monthly Reset
+
+
 
 def build_fixed_volume_bars(lf: pl.LazyFrame) -> pl.LazyFrame:
     """
@@ -226,9 +232,10 @@ def build_fixed_volume_bars(lf: pl.LazyFrame) -> pl.LazyFrame:
     return bars
 
 
-# ----------------------------------------------------------------------------
-# 5. Mode 2: Dynamic Volume Bars (Continuous)
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 5. Mode 2: Dynamic Volume Bars (Continuous)
+
+
 
 def build_dynamic_volume_bars(lf: pl.LazyFrame, bar_size: float) -> pl.LazyFrame:
     """
@@ -242,13 +249,15 @@ def build_dynamic_volume_bars(lf: pl.LazyFrame, bar_size: float) -> pl.LazyFrame
     return bars
 
 
-# ----------------------------------------------------------------------------
-# 6. Save Checkpoints
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 6. Save Checkpoints
+
+
+
 
 def save_fixed_bars(df: pl.DataFrame, asset: str) -> None:
     """Save fixed 1B volume bars as monthly Parquet files."""
-    output_dir = MATRICES_DIR / "volume_buckets_1B"
+    output_dir = RESAMPLED_DIR / "volume_buckets_1B"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     df = df.with_columns(
@@ -278,7 +287,7 @@ def save_fixed_bars(df: pl.DataFrame, asset: str) -> None:
 def save_dynamic_bars(df: pl.DataFrame, asset: str, bar_size: float) -> None:
     """Save dynamic volume bars as a single Parquet file."""
     size_b = int(bar_size / 1_000_000_000)
-    output_dir = MATRICES_DIR / f"volume_buckets_dynamic_{size_b}B"
+    output_dir = RESAMPLED_DIR / f"volume_buckets_dynamic_{size_b}B"
     output_dir.mkdir(parents=True, exist_ok=True)
 
     output_path = output_dir / f"{asset}_volume_buckets_dynamic_{size_b}B.parquet"
@@ -288,9 +297,9 @@ def save_dynamic_bars(df: pl.DataFrame, asset: str, bar_size: float) -> None:
     )
 
 
-# ----------------------------------------------------------------------------
-# 7. Validation
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 7. Validation
+
 
 
 
@@ -365,9 +374,10 @@ def validate_volume_bars(df: pl.DataFrame, mode: str) -> None:
 
 
 
-# ----------------------------------------------------------------------------
-# 8. Main — Stream Processing (Month by Month)
-# ----------------------------------------------------------------------------
+
+# ============================================================================= 8. Main — Stream Processing (Month by Month)
+
+
 
 def main() -> None:
     """Run Stage 2A for all configured assets (Month-by-Month)."""
@@ -389,7 +399,7 @@ def main() -> None:
         # =========================================================================
         print("\n[Mode 1] Building fixed 1B volume bars (monthly reset)...")
         t0 = time.time()
-        out_dir_fixed = MATRICES_DIR / "volume_buckets_1B"
+        out_dir_fixed = RESAMPLED_DIR / "volume_buckets_1B"
         out_dir_fixed.mkdir(parents=True, exist_ok=True)
         
         total_fixed_bars = 0
@@ -439,7 +449,7 @@ def main() -> None:
         print(f"\n[Mode 2] Building dynamic {size_b}M volume bars (continuous)...")
         t1 = time.time()
         
-        out_dir_dyn = MATRICES_DIR / f"volume_buckets_dynamic_{size_b}M"
+        out_dir_dyn = RESAMPLED_DIR / f"volume_buckets_dynamic_{size_b}M"
         out_dir_dyn.mkdir(parents=True, exist_ok=True)
         
         total_dyn_bars = 0
@@ -513,86 +523,3 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-# # ----------------------------------------------------------------------------
-# # 8. Main
-# # ----------------------------------------------------------------------------
-
-# def main() -> None:
-#     """Run Stage 2A for all configured assets."""
-#     total_start = time.time()
-
-#     for asset in ASSETS:
-#         print(f"\n{'#'*60}")
-#         print(f"# Stage 2A — Volume Buckets — {asset}")
-#         print(f"{'#'*60}")
-
-#         # Load
-#         lf = load_enriched_ticks(asset)
-
-#         # ── Mode 1: Fixed 1B (monthly reset) ────────────────────────────────
-#         print("\n[Mode 1] Building fixed 1B volume bars (monthly reset)...")
-#         t0 = time.time()
-#         fixed_bars = build_fixed_volume_bars(lf)
-
-#         # Aggregate on (year_month, bar_local_id) → need to re-sort globally
-#         fixed_bars = fixed_bars.sort("start_time")
-#         fixed_bars = fixed_bars.with_row_index("bar_id", offset=1)
-
-#         # Cast types and select schema
-#         fixed_bars = fixed_bars.with_columns(
-#             pl.col("bar_id").cast(pl.Int64),
-#             pl.col("tick_count").cast(pl.Int32),
-#             pl.col("buy_ticks").cast(pl.Int32),
-#             pl.col("sell_ticks").cast(pl.Int32),
-#             pl.col("duration_seconds").cast(pl.Float64),
-#         )
-#         fixed_bars = fixed_bars.select(BAR_SCHEMA)
-#         fixed_df = fixed_bars.collect()
-#         print(f"[Mode 1] Built {len(fixed_df):,} bars in {time.time() - t0:.2f}s")
-
-#         validate_volume_bars(fixed_df, "Fixed 1B")
-#         save_fixed_bars(fixed_df, asset)
-
-#         # ── Mode 2: Dynamic (continuous) ────────────────────────────────────
-#         size_b = int(VOLUME_BAR_DYNAMIC_SIZE / 1_000_000)
-#         print(f"\n[Mode 2] Building dynamic {size_b}M volume bars (continuous)...")
-#         t1 = time.time()
-#         dynamic_bars = build_dynamic_volume_bars(lf, VOLUME_BAR_DYNAMIC_SIZE)
-
-#         dynamic_bars = dynamic_bars.sort("start_time")
-#         dynamic_bars = dynamic_bars.with_row_index("bar_id", offset=1)
-
-#         dynamic_bars = dynamic_bars.with_columns(
-#             pl.col("bar_id").cast(pl.Int64),
-#             pl.col("tick_count").cast(pl.Int32),
-#             pl.col("buy_ticks").cast(pl.Int32),
-#             pl.col("sell_ticks").cast(pl.Int32),
-#             pl.col("duration_seconds").cast(pl.Float64),
-#         )
-#         dynamic_bars = dynamic_bars.select(BAR_SCHEMA)
-#         dynamic_df = dynamic_bars.collect()
-#         print(f"[Mode 2] Built {len(dynamic_df):,} bars in {time.time() - t1:.2f}s")
-
-#         validate_volume_bars(dynamic_df, f"Dynamic {size_b}M")
-#         save_dynamic_bars(dynamic_df, asset, VOLUME_BAR_DYNAMIC_SIZE)
-
-#     print(f"\n{'#'*60}")
-#     print(f"# Stage 2A complete in {time.time() - total_start:.2f}s")
-#     print(f"{'#'*60}")
-
-
-# if __name__ == "__main__":
-#     main()

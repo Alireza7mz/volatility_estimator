@@ -12,7 +12,7 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 from scipy.stats import pearsonr, spearmanr
 
 
-from config import MATRICES_DIR
+from config import RESAMPLED_DIR
 
 
 OUTPUT_PATH       = "oos_predictions.csv"
@@ -25,7 +25,7 @@ OUTPUT_PATH       = "oos_predictions.csv"
 # ============================================================================= Data loader
 
 
-buckets_dir = MATRICES_DIR / "volume_buckets_dynamic_150000M"
+buckets_dir = RESAMPLED_DIR / "volume_buckets_dynamic_150000M"
 parquet_files = sorted([f.as_posix() for f in buckets_dir.glob("*.parquet")])
 df = pd.concat([pd.read_parquet(f) for f in parquet_files], ignore_index=True)
 df = df.sort_values("bar_id").reset_index(drop=True)

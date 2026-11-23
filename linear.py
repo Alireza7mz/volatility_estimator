@@ -12,7 +12,6 @@ import seaborn as sns
 
 # Preprocessing and Ridge modeling
 from sklearn.linear_model import RidgeCV
-from sklearn.preprocessing import StandardScaler
 
 # Multicollinearity check (VIF)
 from statsmodels.stats.outliers_influence import variance_inflation_factor
@@ -44,16 +43,14 @@ df = get_cleaned_data(timeframe="1h")
 
 
 
-# =================================================================================================== Multi Reggression OLS
 
 
+# =========================================================================== 1. TARGET VARIABLE Y (Predict t+1 volatility)
 
-# 1. TARGET VARIABLE Y (Predict t+1 volatility)
+
 
 # Target: tomorrow's Rogers-Satchell log-volatility
 daily_df["Target_Y"] = np.log(daily_df["RS_Vol_1D"] + 1e-8).shift(-1)
-
-
 
 
 
@@ -76,8 +73,10 @@ feature_cols = [
     "KER_22D",
 ]
 
+
 # Drop last row (Target_Y is NaN for the last day) and clean initial NaNs
 clean_df = daily_df.dropna(subset=feature_cols + ["Target_Y"]).copy()
+
 
 X = clean_df[feature_cols]
 y = clean_df["Target_Y"]
@@ -85,9 +84,10 @@ y = clean_df["Target_Y"]
 
 
 
+# =========================================================================== 2. WALK-FORWARD VALIDATION (Expanding Window)
 
 
-# 2. WALK-FORWARD VALIDATION (Expanding Window)
+
 
 min_train_size = 252  # Minimum training size: 1 trading year
 predictions = []
@@ -95,8 +95,12 @@ actuals = []
 dates = []
 coefficients = []
 
+
+
 # Alpha range for Ridge
 alphas = np.logspace(-3, 3, 50)
+
+
 
 # Walk-Forward loop (train on past, predict exactly 1 day ahead)
 for i in range(min_train_size, len(clean_df)):
@@ -121,6 +125,8 @@ for i in range(min_train_size, len(clean_df)):
     dates.append(clean_df.index[i])
     coefficients.append(model.coef_)
 
+
+
 # Results DataFrame
 results_df = pd.DataFrame(
     {"Actual": actuals, "Predicted": predictions}, index=dates
@@ -129,7 +135,7 @@ results_df = pd.DataFrame(
 
 
 
-# 3. OUT-OF-SAMPLE EVALUATION METRICS
+# =========================================================================== 3. OUT-OF-SAMPLE EVALUATION METRICS
 
 oos_r2 = r2_score(results_df["Actual"], results_df["Predicted"])
 oos_rmse = np.sqrt(
@@ -143,6 +149,8 @@ pred_diff = np.diff(results_df["Predicted"])
 dir_accuracy = np.mean(np.sign(actual_diff) == np.sign(pred_diff)) * 100
 
 
+
+
 # print("=== Out-of-Sample Evaluation Results (Walk-Forward) ===")
 # print(f"OOS R-Squared (R²): {oos_r2:.4f}")
 # print(f"OOS RMSE:           {oos_rmse:.4f}")
@@ -153,7 +161,8 @@ dir_accuracy = np.mean(np.sign(actual_diff) == np.sign(pred_diff)) * 100
 
 
 
-# # =================================================================================================== CALCULATE MODEL ERROR IN PIPS
+
+# # =========================================================================== CALCULATE MODEL ERROR IN PIPS
 
 # # 1. Convert actual and predicted values to pips
 # close_prices = clean_df.loc[results_df["Actual"].index, "Close"]

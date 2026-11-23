@@ -6,11 +6,16 @@ from pathlib import Path
 from dateutil.relativedelta import relativedelta
 
 import dukascopy_python
-from dukascopy_python.instruments import INSTRUMENT_FX_MAJORS_EUR_USD
+from dukascopy_python.instruments import (
+    INSTRUMENT_FX_MAJORS_EUR_USD,
+    INSTRUMENT_FX_MAJORS_GBP_USD,
+    INSTRUMENT_FX_MAJORS_USD_JPY
+)
+
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-RAW_DIR = Path("/Users/alireza/Documents/data/eur/raw")
+RAW_DIR = Path("/Users/alireza/Documents/data/gbp/raw")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -52,7 +57,7 @@ def download_monthly_ticks(symbol, start_year, start_month, end_year, end_month)
 
     try:
       df_raw = dukascopy_python.fetch(
-          instrument=INSTRUMENT_FX_MAJORS_EUR_USD,
+          instrument=INSTRUMENT_FX_MAJORS_GBP_USD,
           interval=dukascopy_python.INTERVAL_TICK,
           offer_side=dukascopy_python.OFFER_SIDE_BID,
           start=month_start,
@@ -81,10 +86,10 @@ def download_monthly_ticks(symbol, start_year, start_month, end_year, end_month)
 # 2. Full control over the time range and symbols is done only in this section
 if __name__ == "__main__":
   download_monthly_ticks(
-      symbol="EURUSD",
-      start_year=2025,
-      start_month=4, 
+      symbol="GBPUSD",
+      start_year=2012,
+      start_month=1, 
       end_year=2026,
-      end_month=9,  
+      end_month=12,  
   )
 

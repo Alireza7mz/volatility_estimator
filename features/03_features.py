@@ -1,9 +1,28 @@
 
 
 
+# Data processing and numerical computations
+import numpy as np
+import pandas as pd
+import math
+from collections import Counter
 
 
-# =================================================================================================== CALENDAR & SEASONALITY FEATURES
+
+from data_loader import get_cleaned_data    #######   change this to the path of the data_loader.py file
+daily_df = get_cleaned_data(timeframe="1D")
+
+hourly_df = get_cleaned_data(timeframe="1h")
+
+
+
+
+
+
+
+
+
+# ============================================ CALENDAR & SEASONALITY FEATURES ==================================================
 
 
 
@@ -46,5 +65,4 @@ q_start = idx_naive.to_period("Q").start_time
 q_end = idx_naive.to_period("Q").end_time
 
 daily_df["f_quarter_progress"] = (idx_naive - q_start) / (q_end - q_start)
-
 
