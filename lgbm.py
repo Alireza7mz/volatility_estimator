@@ -5,11 +5,7 @@
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.metrics import mean_squared_error
 import json
-
-from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
-from scipy.stats import pearsonr, spearmanr
 
 
 from config import RESAMPLED_DIR
@@ -22,7 +18,7 @@ OUTPUT_PATH       = "oos_predictions.csv"
 
 
 
-# ============================================================================= Data loader
+# ======================================================================================== Data loader ====
 
 
 buckets_dir = RESAMPLED_DIR / "volume_buckets_dynamic_150000M"
@@ -32,7 +28,9 @@ df = df.sort_values("bar_id").reset_index(drop=True)
 
 
 
-# ============================================================================= features_df Dataframe
+
+
+# ======================================================================================== features_df Dataframe ====
 
 
 # Data frame
@@ -44,7 +42,7 @@ if "bar_id" in df.columns:
 
 
 
-# =============================================================================  Target 
+# ========================================================================================  Target ====
 
 
 
@@ -55,7 +53,7 @@ features_df['target_next_rs'] = features_df['log_rs_1d'].shift(-1)
 
 
 
-# =============================================================================  Feature Selection 
+# ========================================================================================  Feature Selection ====
 
 
 
@@ -83,7 +81,7 @@ y = model_df[target_col]
 
 
 
-# ============================================================================= 1. CONFIGURATION 
+# ======================================================================================== 1. CONFIGURATION ====
 
 
 TRAIN_WINDOW      = 250    # fixed-length rolling window (rows); never expands
@@ -103,7 +101,7 @@ SEED              = 42
 
 
 
-# ============================================================================= 2. PARAMETER BLOCK
+# ======================================================================================== 2. PARAMETER BLOCK ====
 
 
 LGB_PARAMS = {
@@ -133,7 +131,7 @@ LGB_PARAMS = {
 
 
 
-# ============================================================================= 3. PRE-FLIGHT CHECKS 
+# ======================================================================================== 3. PRE-FLIGHT CHECKS ====
 # (all positional; nothing here touches the model)
 
 
@@ -172,7 +170,7 @@ assert (n_fit - 1) + TARGET_HORIZON < n_fit + INNER_PURGE, "Inner split: label o
 
 
 
-# ============================================================================= 4. WALK-FORWARD ROLLING LOOP
+# ======================================================================================== 4. WALK-FORWARD ROLLING LOOP ====
 
 
 
@@ -294,7 +292,7 @@ for test_idx in range(FIRST_TEST, n_samples, STEP_SIZE):
 
 
 
-# ============================================================================= 5. EXPORT
+# ======================================================================================== 5. EXPORT ====
 
 oos = pd.DataFrame.from_records(records)
 assert len(oos) == n_samples - FIRST_TEST, "Missing OOS rows"
@@ -324,18 +322,3 @@ print(f"Saved {len(oos):,} OOS rows -> {OUTPUT_PATH}")
 
 
 
-
-# ========================================================== 2- Test 
-# یک لیست خالی قبل از شروع حلقه
-# feature_importances_collected = []
-
-# for i in range(...):
-#   # 1. فیت کردن مدل
-#   model = lgb.train(..., params, train_data)
-
-#   # 2. استخراج همان لحظه (قبل از اینکه مدل عوض شود!)
-#   importance = model.feature_importance(importance_type="gain")
-#   feature_importances_collected.append(importance)
-
-#   # 3. انجام پیش‌بینی
-#   preds = model.predict(test_data)

@@ -1,6 +1,8 @@
 
+
+
 """
-Stage 2B — Intraday Time Bars
+Stage 2B - Intraday Time Bars
 
 Groups enriched tick data into fixed intraday time bars (e.g., 5m, 1h),
 aggregates microstructure features, and saves the results as monthly Parquet files.
@@ -9,8 +11,16 @@ Bars are anchored to the FX session open (17:00 ET) and grouped by `session_date
 and a time slot. The `session_date` label (computed in Stage 1) is preserved
 as it is the only correct key for downstream daily aggregation.
 
-Input:  MICRO_TICKS_DIR / "{asset}_ticks_enriched" / "YYYY-MM.parquet"
-Output: RESAMPLED_DIR / "time_bars_{timeframe}" / "{asset}_time_bars_{timeframe}_YYYY-MM.parquet"
+Changes vs. the previous version:
+  [FIX 1] Slot index is computed with integer microseconds (no float minutes, and no
+          dependence on dt.second()/dt.microsecond() semantics).
+  [ADD 2] `slot`: the bar's slot index within the session (0..287 for 5m). Needed for
+          time-of-day activity profiles and for detecting missing bars.
+  [ADD 3] `mid_open/high/low/close`: OHLC of the mid price (the micro-price OHLC is kept).
+  [ADD 4] `gross_ofi` = sum(|raw_ofi|) over the bar's ticks. NOTE: `abs_ofi` is |sum(raw_ofi)|
+          (absolute NET flow of the bar), not gross flow.
+  [FIX 5] Validation: exact classification identity, OHLC consistency, slot range and
+          uniqueness, spread/OBI/OFI inequalities.
 
 Usage:
     python -m data_loader.D2_time_builder
@@ -37,12 +47,12 @@ from config import (
 # 1. Constants & Schema
 # =============================================================================
 
-# Bar schema: exactly 27 columns (no is_session_close)
 BAR_SCHEMA: list[str] = [
     "bar_id",
     "start_time",
     "end_time",
     "session_date",
+    "slot",                      # NEW
     "duration_seconds",
     "tick_count",
     "buy_ticks",
@@ -51,6 +61,10 @@ BAR_SCHEMA: list[str] = [
     "high",
     "low",
     "close",
+    "mid_open",                  # NEW
+    "mid_high",                  # NEW
+    "mid_low",                   # NEW
+    "mid_close",                 # NEW
     "avg_spread",
     "min_spread",
     "max_spread",
@@ -58,6 +72,7 @@ BAR_SCHEMA: list[str] = [
     "avg_micro_price",
     "sum_raw_ofi",
     "abs_ofi",
+    "gross_ofi",                 # NEW
     "avg_obi",
     "buy_volume",
     "sell_volume",
@@ -66,9 +81,18 @@ BAR_SCHEMA: list[str] = [
     "vwap",
     "intra_bar_var",
     "path_length",
+    "px_change_count",
+    "bid_px_change_count",
+    "ask_px_change_count",
+    "size_only_count",
+    "dup_count",
+    "depth_notional_mean",
+    "bid_size_mean",
+    "ask_size_mean",
+    "abs_obi_mean",
+    "max_gap_s",
 ]
 
-# Shared aggregation rules
 _BAR_AGGREGATIONS: list[pl.Expr] = [
     pl.col("timestamp").min().alias("start_time"),
     pl.col("timestamp").max().alias("end_time"),
@@ -79,12 +103,17 @@ _BAR_AGGREGATIONS: list[pl.Expr] = [
     pl.col("micro_price").max().alias("high"),
     pl.col("micro_price").min().alias("low"),
     pl.col("micro_price").last().alias("close"),
+    pl.col("mid_price").first().alias("mid_open"),
+    pl.col("mid_price").max().alias("mid_high"),
+    pl.col("mid_price").min().alias("mid_low"),
+    pl.col("mid_price").last().alias("mid_close"),
     pl.col("spread").mean().alias("avg_spread"),
     pl.col("spread").min().alias("min_spread"),
     pl.col("spread").max().alias("max_spread"),
     pl.col("spread").std(ddof=0).alias("std_spread"),
     pl.col("micro_price").mean().alias("avg_micro_price"),
     pl.col("raw_ofi").sum().alias("sum_raw_ofi"),
+    pl.col("raw_ofi").abs().sum().alias("gross_ofi"),
     pl.col("obi").mean().alias("avg_obi"),
     pl.when(pl.col("tick_direction") == 1)
     .then(pl.col("notional_volume"))
@@ -98,9 +127,27 @@ _BAR_AGGREGATIONS: list[pl.Expr] = [
     .alias("sell_volume"),
     pl.col("notional_volume").sum().alias("total_notional_volume"),
     (pl.col("micro_price") * pl.col("notional_volume")).sum().alias("_vwap_num"),
-    (pl.col("tick_return") ** 2).sum().alias("_rv_sq_sum"),   # sum of squared returns = RV
+    (pl.col("tick_return") ** 2).sum().alias("_rv_sq_sum"),
     pl.col("tick_return").abs().sum().alias("path_length"),
+    pl.col("px_chg").sum().alias("px_change_count"),
+    pl.col("bid_px_chg").sum().alias("bid_px_change_count"),
+    pl.col("ask_px_chg").sum().alias("ask_px_change_count"),
+    pl.col("size_only").sum().alias("size_only_count"),
+    pl.col("dup_quote").sum().alias("dup_count"),
+    pl.col("notional_volume").mean().alias("depth_notional_mean"),
+    pl.col("bid_size").mean().alias("bid_size_mean"),
+    pl.col("ask_size").mean().alias("ask_size_mean"),
+    pl.col("abs_obi").mean().alias("abs_obi_mean"),
+    pl.col("time_delta").max().alias("max_gap_s"),
 ]
+
+
+def _timeframe_minutes(timeframe: str) -> int:
+    if timeframe.endswith("m"):
+        return int(timeframe[:-1])
+    if timeframe.endswith("h"):
+        return int(timeframe[:-1]) * 60
+    raise ValueError(f"Unsupported intraday timeframe: {timeframe}")
 
 
 # =============================================================================
@@ -114,7 +161,7 @@ def list_enriched_files(asset: str) -> list[Path]:
     if not files:
         raise FileNotFoundError(
             f"[Stage 2B] No enriched tick files found at {enriched_dir}. "
-            f"Run 01_tick_features.py first."
+            f"Run Stage 1 first."
         )
     return files
 
@@ -124,15 +171,11 @@ def list_enriched_files(asset: str) -> list[Path]:
 # =============================================================================
 
 def _build_intraday_bars(lf: pl.LazyFrame, timeframe: str) -> pl.LazyFrame:
-    """
-    Build intraday bars anchored to the session open (17:00 ET).
-    """
-    if timeframe.endswith("m"):
-        minutes = int(timeframe[:-1])
-    elif timeframe.endswith("h"):
-        minutes = int(timeframe[:-1]) * 60
-    else:
-        raise ValueError(f"Unsupported intraday timeframe: {timeframe}")
+    """Build intraday bars anchored to the session open (SESSION_CUTOFF_HOUR ET)."""
+    minutes = _timeframe_minutes(timeframe)
+    bar_us = minutes * 60_000_000
+    day_us = 24 * 3_600_000_000
+    open_us = SESSION_CUTOFF_HOUR * 3_600_000_000
 
     # timestamp (no tz) -> UTC -> ET -> local (no tz)
     lf = lf.with_columns(
@@ -143,40 +186,21 @@ def _build_intraday_bars(lf: pl.LazyFrame, timeframe: str) -> pl.LazyFrame:
         .alias("_ts_local")
     )
 
-    # Minutes since midnight (ET)
+    # Integer microseconds since local midnight, then since the session open (mod 24h)
     lf = lf.with_columns(
-        (
-            pl.col("_ts_local").dt.hour().cast(pl.Int32) * 60
-            + pl.col("_ts_local").dt.minute().cast(pl.Int32)
-            + pl.col("_ts_local").dt.second() / 60.0
-            + pl.col("_ts_local").dt.microsecond() / 1e6 / 60.0
-        ).alias("_minutes_since_midnight")
+        (pl.col("_ts_local") - pl.col("_ts_local").dt.truncate("1d"))
+        .dt.total_microseconds()
+        .alias("_us_of_day")
     )
-
-    # Minutes since session open (modulo 24h)
     lf = lf.with_columns(
-        (
-            pl.col("_minutes_since_midnight")
-            - SESSION_CUTOFF_HOUR * 60
-            + 24 * 60
-        )
-        .mod(24 * 60)
-        .alias("_minutes_since_open")
-    )
-
-    # Slot index
-    lf = lf.with_columns(
-        (pl.col("_minutes_since_open") / minutes)
-        .floor()
+        (((pl.col("_us_of_day") - open_us + day_us) % day_us) // bar_us)
         .cast(pl.Int64)
         .alias("_slot_index")
     )
 
-    # Group by (session_date, slot_index)
     bars = lf.group_by(["session_date", "_slot_index"]).agg(_BAR_AGGREGATIONS)
-    bars = bars.drop("_slot_index")
+    bars = bars.rename({"_slot_index": "slot"})
 
-    # Derived columns
     bars = bars.with_columns([
         (pl.col("end_time") - pl.col("start_time"))
         .dt.total_seconds()
@@ -194,53 +218,48 @@ def _build_intraday_bars(lf: pl.LazyFrame, timeframe: str) -> pl.LazyFrame:
         .alias("std_spread"),
     ])
 
-    # Drop intermediate columns
-    bars = bars.drop(["_vwap_num", "_rv_sq_sum"])
-    return bars
+    return bars.drop(["_vwap_num", "_rv_sq_sum"])
 
 
 # =============================================================================
 # 4. Validation
 # =============================================================================
 
-def validate_time_bars(df: pl.DataFrame) -> None:
+def validate_time_bars(df: pl.DataFrame, timeframe: str = TIME_BAR_TIMEFRAME) -> None:
     """Validate the constructed intraday time bars."""
     print(f"\n{'='*60}")
-    print(f"STAGE 2B — TIME BAR VALIDATION (Intraday)")
+    print("STAGE 2B - TIME BAR VALIDATION (Intraday)")
     print(f"{'='*60}")
     print(f"  Total bars: {len(df):,}")
+    eps = 1e-12
 
     # 1. No nulls
-    null_exprs = [pl.col(c).is_null().sum().alias(c) for c in BAR_SCHEMA]
-    null_counts = df.select(null_exprs).row(0, named=True)
+    null_counts = df.select([pl.col(c).is_null().sum().alias(c) for c in BAR_SCHEMA]).row(0, named=True)
     if sum(null_counts.values()) > 0:
-        raise AssertionError(f"Stage 2B: nulls in bar schema")
+        bad_cols = {k: v for k, v in null_counts.items() if v}
+        raise AssertionError(f"Stage 2B: nulls in bar schema: {bad_cols}")
     print("  No nulls in bar schema: PASS")
 
     # 2. buy_ticks + sell_ticks == tick_count
-    bad = df.filter(pl.col("buy_ticks") + pl.col("sell_ticks") != pl.col("tick_count"))
-    assert bad.height == 0, "buy_ticks + sell_ticks != tick_count"
+    assert df.filter(pl.col("buy_ticks") + pl.col("sell_ticks") != pl.col("tick_count")).height == 0, \
+        "buy_ticks + sell_ticks != tick_count"
     print("  buy_ticks + sell_ticks == tick_count: PASS")
 
     # 3. start_time <= end_time
-    bad = df.filter(pl.col("start_time") > pl.col("end_time"))
-    assert bad.height == 0, "start_time > end_time"
+    assert df.filter(pl.col("start_time") > pl.col("end_time")).height == 0, "start_time > end_time"
     print("  start_time <= end_time: PASS")
 
     # 4. intra_bar_var >= 0
-    bad = df.filter(pl.col("intra_bar_var") < 0)
-    assert bad.height == 0, "negative intra_bar_var"
+    assert df.filter(pl.col("intra_bar_var") < 0).height == 0, "negative intra_bar_var"
     print("  intra_bar_var >= 0: PASS")
 
     # 5. tick_count >= 1
-    bad = df.filter(pl.col("tick_count") < 1)
-    assert bad.height == 0, f"{bad.height} bars have tick_count < 1"
+    assert df.filter(pl.col("tick_count") < 1).height == 0, "bars with tick_count < 1"
     print("  tick_count >= 1: PASS")
 
     # 6. bar_id strictly increasing
-    bar_ids = df.select(pl.col("bar_id")).to_series()
-    assert bar_ids.is_sorted(), "bar_id is not sorted"
-    assert bar_ids.n_unique() == len(bar_ids), "bar_id has duplicates"
+    bar_ids = df["bar_id"]
+    assert bar_ids.is_sorted() and bar_ids.n_unique() == len(bar_ids), "bar_id not strictly increasing"
     print("  bar_id strictly increasing: PASS")
 
     # 7. session_date matches ET session of end_time
@@ -254,10 +273,46 @@ def validate_time_bars(df: pl.DataFrame) -> None:
     assert bad.height == 0, f"{bad.height} bars have incorrect session_date"
     print("  session_date matches ET session of end_time: PASS")
 
-    # 8. duration_seconds < 300 (a 5m bar cannot span 5 minutes or more)
-    bad = df.filter(pl.col("duration_seconds") >= 300)
-    assert bad.height == 0, f"{bad.height} bars have duration_seconds >= 300"
-    print("  duration_seconds < 300: PASS")
+    # 8. observed span (first->last tick) is shorter than the bar length
+    bar_seconds = _timeframe_minutes(timeframe) * 60
+    assert df.filter(pl.col("duration_seconds") >= bar_seconds).height == 0, "duration_seconds >= bar length"
+    print(f"  duration_seconds < {bar_seconds}: PASS")
+
+    # 9. slot in range and unique within a session
+    n_slots = 24 * 60 // _timeframe_minutes(timeframe)
+    assert df.select(pl.col("slot").is_between(0, n_slots - 1).all()).item(), "slot out of range"
+    assert df.select(pl.struct(["session_date", "slot"]).n_unique()).item() == len(df), \
+        "duplicate (session_date, slot)"
+    print(f"  slot in [0, {n_slots - 1}] and unique per session: PASS")
+
+    # 10. exact update-classification identity (first tick of a session is unclassified)
+    chk = df.with_columns(
+        (pl.col("start_time") == pl.col("start_time").min().over("session_date"))
+        .cast(pl.Int32).alias("_first_bar"),
+        (pl.col("px_change_count") + pl.col("size_only_count") + pl.col("dup_count")).alias("_classified"),
+    )
+    bad = chk.filter((pl.col("tick_count") - pl.col("_classified")) != pl.col("_first_bar"))
+    assert bad.height == 0, f"{bad.height} bars violate px_change + size_only + dup = tick_count"
+    print("  count decomposition (exact): PASS")
+
+    # 11. OHLC consistency (micro and mid)
+    for o, h, l, c in (("open", "high", "low", "close"), ("mid_open", "mid_high", "mid_low", "mid_close")):
+        bad = df.filter(
+            (pl.col(h) < pl.max_horizontal(pl.col(o), pl.col(c)))
+            | (pl.col(l) > pl.min_horizontal(pl.col(o), pl.col(c)))
+        )
+        assert bad.height == 0, f"{bad.height} bars with inconsistent {o}/{h}/{l}/{c}"
+    print("  OHLC consistency (micro and mid): PASS")
+
+    # 12. inequalities
+    assert df.filter(
+        (pl.col("min_spread") > pl.col("avg_spread") + eps) | (pl.col("avg_spread") > pl.col("max_spread") + eps)
+    ).height == 0, "spread min/avg/max inconsistent"
+    assert df.filter(pl.col("abs_obi_mean") + eps < pl.col("avg_obi").abs()).height == 0, "abs_obi_mean < |avg_obi|"
+    assert df.filter(pl.col("gross_ofi") + 1e-6 < pl.col("abs_ofi")).height == 0, "gross_ofi < |net ofi|"
+    assert df.filter(pl.col("bid_px_change_count") > pl.col("px_change_count")).height == 0, "bid changes > px changes"
+    assert df.filter(pl.col("ask_px_change_count") > pl.col("px_change_count")).height == 0, "ask changes > px changes"
+    print("  spread / OBI / OFI / flag inequalities: PASS")
 
     print(f"{'='*60}\n")
 
@@ -267,7 +322,6 @@ def validate_time_bars(df: pl.DataFrame) -> None:
 # =============================================================================
 
 def save_monthly_bars(df: pl.DataFrame, asset: str, timeframe: str, month_str: str) -> None:
-    """Save one month's time bars as a single Parquet file."""
     output_path = time_bars_path(asset, month_str, timeframe)
     df.write_parquet(output_path.as_posix(), compression="zstd")
     print(f"  [Time Bars {timeframe}] {month_str}: {len(df):,} bars -> {output_path.name}")
@@ -278,12 +332,11 @@ def save_monthly_bars(df: pl.DataFrame, asset: str, timeframe: str, month_str: s
 # =============================================================================
 
 def main() -> None:
-    """Run Stage 2B (Intraday only) for all configured assets."""
     total_start = time.time()
 
     for asset in ASSETS:
         print(f"\n{'#'*60}")
-        print(f"# Stage 2B — Time Bars ({TIME_BAR_TIMEFRAME}) — {asset}")
+        print(f"# Stage 2B - Time Bars ({TIME_BAR_TIMEFRAME}) - {asset}")
         print(f"{'#'*60}")
 
         files = list_enriched_files(asset)
@@ -294,38 +347,36 @@ def main() -> None:
             month_str = f.stem
 
             t1 = time.time()
-            lf = pl.scan_parquet(f.as_posix()).sort("timestamp")
-            
-            # Build intraday bars directly
-            bars = _build_intraday_bars(lf, TIME_BAR_TIMEFRAME)
+            lf = pl.scan_parquet(f.as_posix()).sort("timestamp", maintain_order=True)
 
-            # Sort and assign global bar_id
+            bars = _build_intraday_bars(lf, TIME_BAR_TIMEFRAME)
             bars = bars.sort(["session_date", "start_time"])
             bars = bars.with_row_index("bar_id", offset=bar_id_offset + 1)
 
-            # Cast types
             bars = bars.with_columns(
                 pl.col("bar_id").cast(pl.Int64),
+                pl.col("slot").cast(pl.Int16),
                 pl.col("tick_count").cast(pl.Int32),
                 pl.col("buy_ticks").cast(pl.Int32),
                 pl.col("sell_ticks").cast(pl.Int32),
                 pl.col("duration_seconds").cast(pl.Float64),
+                pl.col("px_change_count").cast(pl.Int32),
+                pl.col("bid_px_change_count").cast(pl.Int32),
+                pl.col("ask_px_change_count").cast(pl.Int32),
+                pl.col("size_only_count").cast(pl.Int32),
+                pl.col("dup_count").cast(pl.Int32),
             )
 
-            # Select final schema
             bars = bars.select(BAR_SCHEMA)
 
             df = bars.collect()
             print(f"[Stage 2B] {month_str}: built {len(df):,} bars in {time.time() - t1:.2f}s")
             if df.height == 0:
                 continue
-                
+
             bar_id_offset += df.height
 
-            # Validate
             validate_time_bars(df)
-
-            # Save
             save_monthly_bars(df, asset, TIME_BAR_TIMEFRAME, month_str)
             del df, bars, lf
 

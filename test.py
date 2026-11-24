@@ -1,54 +1,95 @@
 
-
-
 import polars as pl
 from config import RESAMPLED_DIR
 
-# 1. Load all daily bars
-daily_dir = RESAMPLED_DIR / "time_bars_1d"
-files = sorted(daily_dir.glob("EURUSD_*.parquet"))
-df_daily = pl.read_parquet([f.as_posix() for f in files]).sort("session_date")
-
-# 2. Get the first row (e.g., 2012-03-01)
-sample_row = df_daily.head(1).to_dicts()[0]
-
-# 3. Print vertically
-print(f"{'='*60}")
-print(f"Daily Bar Sample (Date: {sample_row['session_date']})")
-print(f"{'='*60}")
-print(f"{'Column Name':<20} | {'Sample Value':<20}")
-print(f"{'-'*60}")
-
-for col, val in sample_row.items():
-    # Format floats to avoid scientific notation clutter
-    if isinstance(val, float):
-        val_str = f"{val:.6f}" if abs(val) > 1e-5 else f"{val:.3e}"
-    else:
-        val_str = str(val)
+def test_new_daily_features():
+    # 1. Load all daily bars
+    daily_dir = RESAMPLED_DIR / "time_bars_1d"
+    files = sorted(daily_dir.glob("EURUSD_*.parquet"))
     
-    print(f"{col:<20} | {val_str}")
-print(f"{'='*60}")
+    if not files:
+        print(f"No daily files found in {daily_dir}")
+        return
+        
+    df = pl.read_parquet([f.as_posix() for f in files]).sort("session_date")
+    print(f"Loaded {len(df):,} daily bars with {df.width} columns.\n")
 
-# 4. (Optional) Print a high volatility day for comparison
-print("\n")
-high_vol_date = df_daily.filter(pl.col("session_date") == pl.date(2016, 6, 24))
-if high_vol_date.height > 0:
-    hv_row = high_vol_date.to_dicts()[0]
-    print(f"{'='*60}")
-    print(f"High Volatility Day (Brexit: 2016-06-24)")
-    print(f"{'='*60}")
-    print(f"{'Column Name':<20} | {'Sample Value':<20}")
-    print(f"{'-'*60}")
-    for col, val in hv_row.items():
+    # 2. Print the first row vertically to see all columns
+    print("=" * 70)
+    print("1. SAMPLE ROW (First Session)")
+    print("=" * 70)
+    first_row = df.head(1).to_dicts()[0]
+    print(f"{'Column Name':<25} | {'Value':<20}")
+    print("-" * 70)
+    for col, val in first_row.items():
         if isinstance(val, float):
             val_str = f"{val:.6f}" if abs(val) > 1e-5 else f"{val:.3e}"
         else:
             val_str = str(val)
-        print(f"{col:<20} | {val_str}")
-    print(f"{'='*60}")
+        print(f"{col:<25} | {val_str}")
 
+    # 3. Validate the Session Activity features (Asia / London / NY)
+    print("\n" + "=" * 70)
+    print("2. VALIDATION: Session Activity (Asia / London / NY)")
+    print("=" * 70)
+    
+    # Check if the sum of ticks in sessions equals total tick_count
+    bad_ticks = df.filter(
+        (pl.col("ticks_asia") + pl.col("ticks_london") + pl.col("ticks_ny")) != pl.col("tick_count")
+    )
+    print(f"Tick count sum (Asia + London + NY) == Total Ticks: {'PASS' if bad_ticks.height == 0 else 'FAIL'}")
+    
+    # Show a sample of the session breakdown for top 5 high volatility days
+    print("\nSession Tick Breakdown (Top 5 High Volatility Days):")
+    top_vol = df.sort("rv_5m", descending=True).head(5)
+    print(top_vol.select(
+        "session_date", 
+        "tick_count", 
+        "ticks_asia", 
+        "ticks_london", 
+        "ticks_ny",
+        "rv_asia",
+        "rv_london",
+        "rv_ny"
+    ))
 
+    # 4. Validate Derived Shares & Ratios
+    print("\n" + "=" * 70)
+    print("3. VALIDATION: Update Shares & OFI")
+    print("=" * 70)
+    
+    # Update shares must sum to 1
+    bad_shares = df.filter(
+        ((pl.col("px_change_share") + pl.col("size_only_share") + pl.col("dup_share")) - 1).abs() > 1e-9
+    )
+    print(f"Update shares sum to 1: {'PASS' if bad_shares.height == 0 else 'FAIL'}")
+    
+    # OFI one-sidedness must be between 0 and 1
+    bad_ofi = df.filter(
+        ~pl.col("ofi_one_sidedness").is_between(0, 1)
+    )
+    print(f"OFI one-sidedness in [0, 1]: {'PASS' if bad_ofi.height == 0 else 'FAIL'}")
 
+    # 5. Check Coverage Flags
+    print("\n" + "=" * 70)
+    print("4. VALIDATION: Coverage & Missing Slots")
+    print("=" * 70)
+    
+    n_partial = df.filter(pl.col("is_partial")).height
+    n_gaps = df.filter(pl.col("missing_slots") > 0).height
+    print(f"Total Sessions: {len(df):,}")
+    print(f"Partial Sessions (is_partial): {n_partial}")
+    print(f"Sessions with missing slots: {n_gaps}")
+    
+    # Show a sample of partial sessions
+    if n_partial > 0:
+        print("\nSample of Partial Sessions:")
+        print(df.filter(pl.col("is_partial")).select(
+            "session_date", "first_slot", "last_slot", "n_bars_5m", "missing_slots"
+        ).head(5))
+
+if __name__ == "__main__":
+    test_new_daily_features()
 
 
 

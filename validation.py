@@ -11,6 +11,90 @@
 
 
 
+
+
+
+# # =============================================================================  linear-Claude  EVALUATION
+
+
+# def evaluate_predictions(
+#     predictions_df: pd.DataFrame,
+#     coefficients_df: pd.DataFrame,
+#     feature_columns: List[str],
+# ) -> Tuple[Dict[str, float], pd.DataFrame]:
+#     """Print and return out-of-sample metrics plus the coefficient-stability table."""
+#     y_true       = predictions_df["y_true"].to_numpy(dtype="float64")
+#     y_pred_ridge = predictions_df["y_pred_ridge"].to_numpy(dtype="float64")
+#     y_last_known = predictions_df["y_last_known"].to_numpy(dtype="float64")
+
+#     # ---- level accuracy ----
+#     ic_pearson, _  = pearsonr(y_pred_ridge, y_true)      # linear information coefficient
+#     ic_spearman, _ = spearmanr(y_pred_ridge, y_true)     # rank IC: robust to outliers and monotone nonlinearity
+#     rmse             = float(np.sqrt(np.mean((y_pred_ridge - y_true) ** 2)))
+#     mae              = float(np.mean(np.abs(y_pred_ridge - y_true)))
+#     rmse_persistence = float(np.sqrt(np.mean((y_last_known - y_true) ** 2)))   # benchmark: "tomorrow = today"
+
+#     # ---- directional hit rate on first differences (exact ties in the realised move are excluded) ----
+#     # (a) change relative to the last label known at forecast time: did the model call up/down correctly?
+#     predicted_change = y_pred_ridge - y_last_known
+#     realised_change  = y_true - y_last_known
+#     has_move_a       = realised_change != 0
+#     hit_rate_vs_last_known = float(np.mean(np.sign(predicted_change[has_move_a]) == np.sign(realised_change[has_move_a])))
+
+#     # (b) change between consecutive sessions: sign(diff of forecasts) vs sign(diff of realised values)
+#     predicted_diff = np.diff(y_pred_ridge)
+#     realised_diff  = np.diff(y_true)
+#     has_move_b     = realised_diff != 0
+#     hit_rate_consecutive = float(np.mean(np.sign(predicted_diff[has_move_b]) == np.sign(realised_diff[has_move_b])))
+
+#     # ---- coefficient stability across folds ----
+#     # One row per fold (step_size > 1 repeats a fold's coefficients on every row it predicts).
+#     # Consecutive windows share train_window - 1 rows, so folds are NOT independent: the std below
+#     # measures coefficient drift over time, and understates true sampling uncertainty.
+#     coefficient_columns = list(feature_columns) + ["intercept"]
+#     fold_coefficients = coefficients_df.drop_duplicates(subset="fold_id")[coefficient_columns]
+#     coefficient_stability = pd.DataFrame({
+#         "mean":          fold_coefficients.mean(),
+#         "std":           fold_coefficients.std(),
+#         "frac_positive": (fold_coefficients > 0).mean(),
+#     })
+
+#     metrics = {
+#         "n_predictions":          float(len(predictions_df)),
+#         "n_folds":                float(predictions_df["fold_id"].nunique()),
+#         "ic_pearson":             float(ic_pearson),
+#         "ic_spearman":            float(ic_spearman),
+#         "rmse":                   rmse,
+#         "mae":                    mae,
+#         "rmse_persistence":       rmse_persistence,
+#         "hit_rate_vs_last_known": hit_rate_vs_last_known,
+#         "hit_rate_consecutive":   hit_rate_consecutive,
+#     }
+
+#     print("=" * 62)
+#     print(" Ridge walk-forward: out-of-sample summary")
+#     print("=" * 62)
+#     print(f" OOS predictions / folds        : {int(metrics['n_predictions']):,} / {int(metrics['n_folds']):,}")
+#     print(f" IC (Pearson)                   : {ic_pearson: .4f}")
+#     print(f" IC (Spearman)                  : {ic_spearman: .4f}")
+#     print(f" RMSE                           : {rmse: .6f}   (persistence benchmark: {rmse_persistence:.6f})")
+#     print(f" MAE                            : {mae: .6f}")
+#     print(f" Hit rate, change vs last known : {hit_rate_vs_last_known: .2%}")
+#     print(f" Hit rate, consecutive diffs    : {hit_rate_consecutive: .2%}")
+#     print("-" * 62)
+#     print(" Coefficients across folds (standardized units if standardize=True)")
+#     print(coefficient_stability.to_string(float_format=lambda value: f"{value: .4f}"))
+#     print("=" * 62)
+
+#     return metrics, coefficient_stability
+
+
+
+
+
+
+
+
 # # =============================================================================  Claude 4. EVALUATION
 
 
