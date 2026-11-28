@@ -8,80 +8,22 @@ import pandas as pd
 import json
 
 
-from config import RESAMPLED_DIR
-
-
-OUTPUT_PATH       = "oos_predictions.csv"
 
 
 
 
-
-
-# ======================================================================================== Data loader ====
-
-
-buckets_dir = RESAMPLED_DIR / "volume_buckets_dynamic_150000M"
-parquet_files = sorted([f.as_posix() for f in buckets_dir.glob("*.parquet")])
-df = pd.concat([pd.read_parquet(f) for f in parquet_files], ignore_index=True)
-df = df.sort_values("bar_id").reset_index(drop=True)
-
-
-
-
-
-# ======================================================================================== features_df Dataframe ====
-
-
-# Data frame
-features_df = pd.DataFrame()
-
-# bar_id index
-if "bar_id" in df.columns:
-  features_df["bar_id"] = df["bar_id"]
-
-
-
-# ========================================================================================  Target ====
-
-
-
-# (Target Definition) ---
-
-features_df['target_next_rs'] = features_df['log_rs_1d'].shift(-1)
-
-
-
-
-# ========================================================================================  Feature Selection ====
-
-
-
-# 1. Prepare the final DataFrame for the model (drop NaNs originating from shifts and rolling windows)
-model_df = features_df.dropna().copy()
-
-
-# --- Explicit feature selection (Whitelist Approach) ---
-# Whenever a new feature is created, add its name to this list
-feature_cols = [
-    'log_rs_1d',
-    'log_rs_5d',
-    'log_rs_22d',
-]
-
-
-# Define the new target column (forecasting the volatility of the next record)
-target_col = 'target_next_rs'
-
-
-# Matrices
-X = model_df[feature_cols]
-y = model_df[target_col]
-
+X = ""
+y = ""
 
 
 
 # ======================================================================================== 1. CONFIGURATION ====
+
+
+
+
+OUTPUT_PATH       = "oos_predictions.csv"
+
 
 
 TRAIN_WINDOW      = 250    # fixed-length rolling window (rows); never expands
@@ -317,8 +259,5 @@ print(f"Saved {len(oos):,} OOS rows -> {OUTPUT_PATH}")
 # Train slice = [tr_lo, tr_hi), tr_hi = t0 - PURGE_GAP (exclusive).  Both ends advance every step (rolling).
 # Last training row = tr_hi-1; its label is the vol of bar (tr_hi-1)+H = t0 - PURGE_GAP, strictly before bar t0.
 # No init_model / warm start: every booster sees ONLY its own window.
-
-
-
 
 

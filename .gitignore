@@ -4,3 +4,4 @@ __pycache__/
 *.csv
 *.parquet
 .env
+.tmp/

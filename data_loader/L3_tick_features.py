@@ -90,36 +90,37 @@ PAD_DAYS = 2
 OUTLIER_TICK_RETURN = 0.005  # 50 bp
 
 
-# ======================================================================================
-# 2. Data Loading
-# ======================================================================================
+# ====================================================================================== 2. Data Loading
+
 
 def load_raw_ticks(asset: str) -> pl.LazyFrame:
-    """Load the raw Parquet checkpoint, rename to canonical names, verify columns."""
-    raw_path = MICRO_TICKS_DIR / f"{asset}_raw_ticks.parquet"
-
-    if not raw_path.exists():
+    """Load all monthly raw Parquet files, rename to canonical names, verify columns."""
+    raw_dir = MICRO_TICKS_DIR / f"{asset}_raw_ticks"
+    files = sorted(raw_dir.glob("*.parquet"))
+    
+    if not files:
         raise FileNotFoundError(
-            f"[Stage 1] Raw Parquet not found at {raw_path}. "
+            f"[Stage 1] No raw Parquet files found in {raw_dir}. "
             f"Run the DuckDB cleaner first."
         )
-
-    lf = pl.scan_parquet(raw_path.as_posix())
+    
+    lf = pl.scan_parquet([f.as_posix() for f in files])
     lf = lf.rename({"bid": "bid_price", "ask": "ask_price"})
-
+    
     available = set(lf.collect_schema().names())
     missing = [c for c in REQUIRED_RAW_COLUMNS if c not in available]
     if missing:
         raise ValueError(
-            f"[Stage 1] Missing required columns in {raw_path.name}: {missing}. "
+            f"[Stage 1] Missing required columns: {missing}. "
             f"Available: {sorted(available)}"
         )
     return lf
 
 
-# ======================================================================================
-# 3. Tick Feature Computation
-# ======================================================================================
+
+# ====================================================================================== 3. Tick Feature Computation
+
+
 
 def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
     """
@@ -318,9 +319,9 @@ def compute_tick_features(lf: pl.LazyFrame) -> pl.LazyFrame:
     return lf.select(TICK_FEATURE_COLUMNS + ["session_date"])
 
 
-# ======================================================================================
-# 4. Validation
-# ======================================================================================
+# ====================================================================================== 4. Validation
+
+
 
 def validate_ticks(df: pl.DataFrame) -> None:
     """Validate the enriched tick frame before saving."""
@@ -388,9 +389,9 @@ def validate_ticks(df: pl.DataFrame) -> None:
     print(f"{'='*60}\n")
 
 
-# ======================================================================================
-# 5. Month Iteration, Save Checkpoint
-# ======================================================================================
+# ====================================================================================== # 5. Month Iteration, Save Checkpoint
+
+
 
 def _month_iter(first: datetime, last: datetime):
     y, m = first.year, first.month
@@ -402,10 +403,12 @@ def _month_iter(first: datetime, last: datetime):
 
 
 def process_and_save_by_month(asset: str) -> None:
+
     """
     Process month by month (by SESSION_DATE month), reading a padded UTC window so that
     every session is computed whole.
     """
+
     lf_raw = load_raw_ticks(asset)
 
     bounds = lf_raw.select(
@@ -454,9 +457,10 @@ def process_and_save_by_month(asset: str) -> None:
     print(f"\n[Stage 1] All months saved! Total ticks processed: {total_ticks_processed:,}")
 
 
-# ======================================================================================
-# 6. Main
-# ======================================================================================
+
+# ====================================================================================== # 6. Main
+
+
 
 def main() -> None:
     total_start = time.time()

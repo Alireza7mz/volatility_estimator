@@ -88,8 +88,8 @@ if __name__ == "__main__":
   download_monthly_ticks(
       symbol="GBPUSD",
       start_year=2012,
-      start_month=1, 
-      end_year=2026,
+      start_month=5, 
+      end_year=2020,
       end_month=12,  
   )
 

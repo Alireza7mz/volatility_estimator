@@ -29,6 +29,7 @@ PROCESSED_DATA_DIR = DATA_DIR / "eur" / "processed"
 # Refined data layers
 MICRO_TICKS_DIR  = PROCESSED_DATA_DIR / "01_micro_ticks"
 RESAMPLED_DIR    = PROCESSED_DATA_DIR / "02_resampled_bars"
+FEATURE_DIR    = PROCESSED_DATA_DIR / "03_features"
 
 
 
