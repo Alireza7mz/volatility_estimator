@@ -1,236 +1,172 @@
 
 
 
+"""
+Ridge walk-forward model.
+
+Consumes the standardized, in-RAM folds produced by ridge_preprocessing.iter_ridge_folds. The window
+geometry (train window, test window, step, purge) and the standardization live ONLY in that file:
+this file fits one Ridge per fold, predicts the fold's test rows, and saves the results.
+
+    ridge_preprocessing.py  ->  Iterable[RidgeFold]  ->  run_ridge_walk_forward  ->  save_results
+"""
+
+
+
+from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
 
-
-
-
-
+from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
 
 
 # ======================================================================================== CONFIG ====
 
 
+# sklearn minimises ||y - Xw||^2 + alpha * ||w||^2 (the data term is a SUM, not a mean), so the effective
+# shrinkage depends on the training window length. Features arrive standardized per fold, so alpha is
+# now comparable across features; re-tune it whenever TRAIN_WINDOW changes.
 
 
-# --- Rolling-window geometry (units: rows; one row = one session) ---
-
-TRAIN_WINDOW   = 252   # fixed-length rolling window; never expands
-STEP_SIZE      = 1     # rows advanced per refit == rows predicted per fit (1 = refit every session)
-PURGE_GAP      = 1     # rows skipped between the end of the train window and the test row
-TARGET_HORIZON = 1     # target[t] = log(RV) of session t + TARGET_HORIZON (single-session target)
-
-# --- Column names ---
-# feature_columns has no default on purpose: the caller must state exactly which features the model sees.
-
-TARGET_COLUMN = "target"
-DATE_COLUMN   = "session_date"
-
-# --- Ridge ---
-# sklearn minimises ||y - Xw||^2 + alpha * ||w||^2 (the data term is a SUM, not a mean), so the
-# effective shrinkage depends on BOTH the window length and the scale of the features. Because this
-# file does not scale features, re-tune alpha whenever the upstream preprocessing or TRAIN_WINDOW changes.
-
-RIDGE_ALPHA   = 1.0
+RIDGE_ALPHA = 1.0
 FIT_INTERCEPT = True
 
-# --- Outputs ---
+# target[t] = log(vol) of session t + TARGET_HORIZON. Used only by the label-overlap guard below.
+TARGET_HORIZON = 1
 
-PREDICTIONS_PATH  = "ridge_predictions.csv"
+
+DATE_COLUMN = "session_date"
+PREDICTIONS_PATH = "ridge_predictions.csv"
 COEFFICIENTS_PATH = "ridge_coefficients.csv"
 
 
 
-
-# ======================================================================================== INPUT VALIDATION ====
-
-
-
-def validate_and_prepare_input(
-    data: pd.DataFrame,
-    feature_columns: List[str],
-    target_column: str,
-    date_column: str,
-) -> pd.DataFrame:
-    """Return a clean, positionally indexed copy of the input. Fails loudly on structural problems."""
-    prepared_data = data.copy()
-
-    # Accept the date either as a regular column or as a named index.
-    if date_column not in prepared_data.columns and prepared_data.index.name == date_column:
-        prepared_data = prepared_data.reset_index()
-
-    required_columns = [date_column, target_column] + list(feature_columns)
-    missing_columns = [column for column in required_columns if column not in prepared_data.columns]
-    assert not missing_columns, f"Missing columns: {missing_columns}"
-
-    assert len(feature_columns) > 0, "feature_columns is empty"
-    assert len(set(feature_columns)) == len(feature_columns), "Duplicate feature names"
-    assert target_column not in feature_columns, "Target listed among the features (direct leakage)"
-    reserved_names = {date_column, "fold_id", "intercept"}
-    assert not reserved_names & set(feature_columns), (
-        f"Feature names collide with output columns: {reserved_names & set(feature_columns)}"
-    )
-
-    # Keep only what the model needs, so nothing else can leak into the fit by accident.
-    prepared_data = prepared_data[required_columns].reset_index(drop=True)
-
-    assert prepared_data[date_column].is_monotonic_increasing, "Sort by date upstream (ascending)"
-    assert prepared_data[date_column].is_unique, "Duplicate session dates"
-    model_values = prepared_data[[target_column] + list(feature_columns)].to_numpy(dtype="float64")
-    assert np.isfinite(model_values).all(), "NaN/inf in features or target: drop or fix upstream"
-
-    return prepared_data
+# ======================================================================================== FOLD GUARDS ====
 
 
 
+def check_fold(fold: RidgeFold, reference_features: List[str], check_scaling: bool, scaling_tol: float = 1e-6) -> None:
 
-# ======================================================================================== WALK-FORWARD LOOP ====
+    """Light but essential guards, run before every fit."""
+    assert list(fold.features) == reference_features, "Feature list changed between folds"
+
+    n_train, n_features = fold.X_train.shape
+    assert n_features == len(fold.features) == fold.X_test.shape[1], "Feature dimension mismatch"
+    assert len(fold.y_train) == n_train, "X_train / y_train length mismatch"
+    assert len(fold.y_test) == len(fold.X_test) == len(fold.test_dates) > 0, "Empty or inconsistent test block"
+
+    for name in ("X_train", "y_train", "X_test", "y_test"):
+        assert np.isfinite(getattr(fold, name)).all(), f"NaN/inf in {name} (fold {fold.fold_id})"
+
+    # Time order and purge.
+    assert fold.train_dates[-1] < fold.test_dates[0], f"Training data postdates the test row (fold {fold.fold_id})"
+    assert fold.train_idx[-1] < fold.test_idx[0], "Train and test rows overlap"
+    purge_rows = int(fold.test_idx[0] - fold.train_idx[-1] - 1)
+    # The label of training row r is realised at the end of session r + TARGET_HORIZON. The forecast for the test
+    # row is made at the end of its own session, so r + horizon <= test row  <=>  purge >= horizon - 1.
+    assert purge_rows >= TARGET_HORIZON - 1, "Label overlap: increase PURGE in ridge_preprocessing"
+
+    # The standardization window must be this training window: z-scored training columns have mean 0.
+    # Switch off if NO_SCALE_COLS or Z_CLIP are used in the preprocessing.
+    if check_scaling:
+        assert np.abs(fold.X_train.mean(axis=0)).max() < scaling_tol, (
+            f"Training block is not standardized with its own window (fold {fold.fold_id})"
+        )
+
+
+# ======================================================================================== WALK-FORWARD ====
+
 
 
 
 def run_ridge_walk_forward(
-    data: pd.DataFrame,
-    feature_columns: List[str],
-    target_column: str = TARGET_COLUMN,
-    date_column: str = DATE_COLUMN,
-    train_window: int = TRAIN_WINDOW,
-    step_size: int = STEP_SIZE,
-    purge_gap: int = PURGE_GAP,
-    target_horizon: int = TARGET_HORIZON,
+    folds: Iterable[RidgeFold],
     alpha: float = RIDGE_ALPHA,
     fit_intercept: bool = FIT_INTERCEPT,
+    check_scaling: bool = True,
+    date_column: str = DATE_COLUMN,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
 
-
     """
-    Rolling walk-forward Ridge. Returns (predictions_df, coefficients_df), one row per predicted session.
+    One fresh Ridge per fold (no warm start), fitted on fold.X_train / fold.y_train, predicting fold.X_test.
+    Returns (predictions_df, coefficients_df), one row per predicted session.
 
-    Timeline for the fit at test_idx (positions in the prepared frame):
-
-        train_start_idx ........ train_end_idx - 1 | train_end_idx ... test_idx - 1 | test_idx ...
-        |<------ train_window (fixed) ------------>|<------ purge_gap ------------->|<- predicted ->
-
-    Train slice = [train_start_idx, train_end_idx) with train_end_idx = test_idx - purge_gap (exclusive).
-    Both ends advance every step: strictly rolling, nothing accumulates.
+    session_date is the date of the forecast origin (the row whose features were used); the target is the
+    volatility of the session after it. Coefficients are per one standard deviation of the feature inside the
+    fold's training window.
     """
-
-
-    assert train_window >= 1 and step_size >= 1 and purge_gap >= 0
-    # Purge gap and label overlap: the label of training row r is the vol of session r + target_horizon.
-    # We require the LAST training label to be realised strictly before the test session. With a
-    # single-session target this is a conservative safeguard (purge_gap = 1); with overlapping
-    # multi-session targets it is mandatory, which is why purge_gap must be >= target_horizon.
-    assert purge_gap >= target_horizon, "purge_gap must be >= target_horizon to prevent label overlap"
-
-
-    prepared_data = validate_and_prepare_input(data, feature_columns, target_column, date_column)
-    feature_frame = prepared_data[list(feature_columns)]
-    target_series = prepared_data[target_column]
-    date_series   = prepared_data[date_column]
-
-    n_rows         = len(prepared_data)
-    first_test_idx = train_window + purge_gap          # first test row such that train_start_idx == 0
-    assert n_rows > first_test_idx, "Not enough rows for one full window + purge gap + test row"
-
     prediction_rows: List[Dict] = []
     coefficient_rows: List[Dict] = []
-    fold_id = 0
+    reference_features: Optional[List[str]] = None
+    n_folds = 0
 
 
 
+    for fold in folds:
 
+        if reference_features is None:
+            reference_features = list(fold.features)
+        check_fold(fold, reference_features, check_scaling)
 
-    for test_idx in range(first_test_idx, n_rows, step_size):
-
-
-        test_end_idx    = min(test_idx + step_size, n_rows)    # exclusive end of the rows predicted by this fit
-        train_end_idx   = test_idx - purge_gap                 # exclusive
-        train_start_idx = train_end_idx - train_window
-
-
-
-        # ---- positional leakage guards ----
-        assert train_start_idx >= 0
-        assert train_end_idx + purge_gap == test_idx, "Purge gap not honoured"
-        last_train_label_session = (train_end_idx - 1) + target_horizon
-        assert last_train_label_session < test_idx, f"Label overlap with test session at test_idx={test_idx}"
-
-
-
-
-        # ---- slice with pandas: positional and half-open (never .loc) ----
-        X_train = feature_frame.iloc[train_start_idx:train_end_idx]
-        y_train = target_series.iloc[train_start_idx:train_end_idx]
-        X_test  = feature_frame.iloc[test_idx:test_end_idx]
-
-        assert len(X_train) == len(y_train) == train_window, "Window length drifted"
-        assert date_series.iloc[train_end_idx - 1] < date_series.iloc[test_idx], "Training data postdates test row"
-
-
-
-        # ---- fit a fresh Ridge on this window only (no warm start) and predict ----
-        # Features are used exactly as supplied: any scaling was done upstream (and must be causal).
         ridge_model = Ridge(alpha=alpha, fit_intercept=fit_intercept)
-        ridge_model.fit(X_train, y_train)
-        y_pred_ridge_batch = ridge_model.predict(X_test)
+        ridge_model.fit(fold.X_train, fold.y_train)
+        y_pred_batch = ridge_model.predict(fold.X_test)
+        coefficients = dict(zip(fold.features, ridge_model.coef_.tolist()))
+        intercept = float(ridge_model.intercept_)
+
+        train_start, train_end = pd.Timestamp(fold.train_dates[0]), pd.Timestamp(fold.train_dates[-1])
 
 
+        for j in range(len(fold.test_dates)):
+            test_date = pd.Timestamp(fold.test_dates[j])
+            y_true = float(fold.y_test[j])
+            y_pred = float(y_pred_batch[j])
 
-        # Coefficients are in the units of the feature columns as supplied by the caller.
-        fitted_intercept = float(ridge_model.intercept_)
-
-
-
-        # ---- log one record per predicted session (exactly one when step_size = 1) ----
-        for batch_offset, row_idx in enumerate(range(test_idx, test_end_idx)):
-            y_true       = float(target_series.iloc[row_idx])
-            y_pred_ridge = float(y_pred_ridge_batch[batch_offset])
-
-
-            # Most recent label fully realised when the forecast for row_idx is made. Saved for
-            # downstream evaluation (persistence benchmark, directional hit rate); never used in a fit.
-            y_last_known = float(target_series.iloc[row_idx - target_horizon])
 
             prediction_rows.append({
-                date_column:    date_series.iloc[row_idx],
-                "y_true":       y_true,
-                "y_pred_ridge": y_pred_ridge,
-                "residual":     y_true - y_pred_ridge,
-                "n_train_rows": len(X_train),
-                "fold_id":      fold_id,
-                "y_last_known": y_last_known,
+                date_column:       test_date,
+                "fold_id":         fold.fold_id,
+                "y_true":          y_true,
+                "y_pred_ridge":    y_pred,
+                "residual":        y_true - y_pred,
+                "n_train_rows":    len(fold.X_train),
+                "y_last_known":    float(fold.y_last_known[j]),
+                "train_start":     train_start,
+                "train_end":       train_end,
             })
 
 
+            coefficient_rows.append({date_column: test_date, "fold_id": fold.fold_id, **coefficients, "intercept": intercept})
+        n_folds += 1
 
-            coef_row: Dict = {date_column: date_series.iloc[row_idx], "fold_id": fold_id}
-            coef_row.update(dict(zip(feature_columns, ridge_model.coef_.tolist())))
-            coef_row["intercept"] = fitted_intercept
-            coefficient_rows.append(coef_row)
-
-        fold_id += 1
-
-
-
-    predictions_df  = pd.DataFrame(prediction_rows)
+    assert n_folds > 0, "No folds received"
+    predictions_df = pd.DataFrame(prediction_rows)
     coefficients_df = pd.DataFrame(coefficient_rows)
 
-    assert len(predictions_df) == n_rows - first_test_idx, "Missing out-of-sample rows"
     assert predictions_df["y_pred_ridge"].notna().all(), "NaN predictions present"
-
+    assert predictions_df[date_column].is_unique, "A session was predicted more than once"
     return predictions_df, coefficients_df
 
 
 
 
-# ======================================================================================== SAVE RESULTS ====
+# ======================================================================================== REPORT / SAVE ====
+
+
+
+def quick_summary(predictions_df: pd.DataFrame) -> None:
+    """RMSE of the ridge forecast vs the persistence benchmark (last realised target)."""
+    d = predictions_df.dropna(subset=["y_last_known"])
+    rmse_ridge = float(np.sqrt(np.mean((d["y_true"] - d["y_pred_ridge"]) ** 2)))
+    rmse_persist = float(np.sqrt(np.mean((d["y_true"] - d["y_last_known"]) ** 2)))
+    print(f"{len(predictions_df):,} out-of-sample sessions | RMSE ridge {rmse_ridge:.4f} | "
+          f"RMSE persistence {rmse_persist:.4f} | bias {float(predictions_df['residual'].mean()):+.4f}")
+
 
 
 
@@ -240,8 +176,7 @@ def save_results(
     predictions_path: str = PREDICTIONS_PATH,
     coefficients_path: str = COEFFICIENTS_PATH,
 ) -> None:
-    """Write both tables to CSV (parent folders are created if needed)."""
-
+    """Write both tables to CSV (parent folders are created if needed). The only thing saved to disk."""
     for output_path, table in ((predictions_path, predictions_df), (coefficients_path, coefficients_df)):
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         table.to_csv(output_path, index=False)
@@ -249,40 +184,31 @@ def save_results(
 
 
 
-
 # ======================================================================================== MAIN ====
 
+
+
 def main() -> None:
-    # ---- DUMMY INPUT: stands in for the caller's pre-assembled, already-preprocessed daily DataFrame ----
-    # In production this frame comes from the upstream pipeline; `target` is already log(RV) of the
-    # NEXT session and the features are already scaled causally, so nothing is shifted, engineered
-    # or standardized in this file. (The dummy features below are simply ~N(0, 1).)
-    random_generator = np.random.default_rng(seed=0)
-    n_sessions = 700
-    dummy_data = pd.DataFrame({
-        "session_date": pd.bdate_range("2021-01-01", periods=n_sessions),
-        "log_rs_1d":    random_generator.normal(size=n_sessions),
-        "log_rs_5d":    random_generator.normal(size=n_sessions),
-        "log_rs_22d":   random_generator.normal(size=n_sessions),
-    })
-    dummy_data["target"] = (
-        0.5 * dummy_data["log_rs_1d"] + 0.3 * dummy_data["log_rs_22d"]
-        + random_generator.normal(size=n_sessions)
-    )
+    # Whitelist overrides are optional: load_ridge_dataset(extra=["jshare_d"], drop=["har_q"])
+    data, features = load_ridge_dataset()
 
-    feature_columns = ["log_rs_1d", "log_rs_5d", "log_rs_22d"]
+    # Window geometry and standardization come from ridge_preprocessing (TRAIN_WINDOW, TEST_WINDOW, STEP, PURGE, ...).
+    folds = iter_ridge_folds(data, features)
 
-    predictions_df, coefficients_df = run_ridge_walk_forward(
-        dummy_data,
-        feature_columns=feature_columns,
-        train_window=252,
-        step_size=1,
-        purge_gap=1,
-        alpha=10.0,
-    )
+    predictions_df, coefficients_df = run_ridge_walk_forward(folds)
+    quick_summary(predictions_df)
     save_results(predictions_df, coefficients_df)
-    print(predictions_df.tail())
 
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
+
+
+
+
+

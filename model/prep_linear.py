@@ -10,7 +10,7 @@ from typing import Iterator
 import numpy as np
 import polars as pl
 
-from config import FEATURE_DIR
+from config import RESAMPLED_DIR
 
 
 
@@ -19,7 +19,7 @@ from config import FEATURE_DIR
 # ============================================================================= Settings
 
 
-FEATURES_DIR = FEATURE_DIR / "features_1d"
+FEATURES_DIR = RESAMPLED_DIR / "features_1d"
 DATE_COL = "session_date"
 TARGET_COL = "target_log_vol_next"
 VALID_COL = "valid_row"
@@ -36,7 +36,6 @@ RIDGE_CORE = [
     "liq_spread_rel_1d", "liq_depth_rel_1d",
 ]
 
-
 RIDGE_OPTIONAL = [          # reference list: copy names into EXTRA_FEATURES to switch them on
     "jshare_d",
     "har_ewma",             # replaces har_w and har_m: add it and put those two in DROP_FEATURES
@@ -48,6 +47,7 @@ RIDGE_OPTIONAL = [          # reference list: copy names into EXTRA_FEATURES to 
 
 EXTRA_FEATURES: list[str] = []     # features added on top of RIDGE_CORE
 DROP_FEATURES: list[str] = []      # features removed from RIDGE_CORE / EXTRA_FEATURES
+
 
 
 
@@ -80,13 +80,14 @@ class RidgeFold:
     y_train: np.ndarray            # raw target
     X_test: np.ndarray             # standardized with the SAME train mean/std
     y_test: np.ndarray             # raw target
+    y_last_known: np.ndarray       # target of the row just before each test row (already realised at forecast time;
+                                   # for persistence benchmarks only, never used in a fit)
     mean: np.ndarray               # train mean per feature
     std: np.ndarray                # train std per feature (zero std replaced by 1)
     train_idx: np.ndarray          # row positions in the prepared dataset
     test_idx: np.ndarray
     train_dates: np.ndarray        # session_date of each training row
     test_dates: np.ndarray         # session_date of each test row
-
 
 
 
@@ -139,8 +140,14 @@ def prepare_dataset(df: pl.DataFrame, features: list[str], target: str = TARGET_
 
 
 
-def load_ridge_dataset(features_dir: Path = FEATURES_DIR) -> tuple[pl.DataFrame, list[str]]:
-    features = get_ridge_features()
+
+def load_ridge_dataset(
+    features_dir: Path = FEATURES_DIR,
+    extra: list[str] | None = None,
+    drop: list[str] | None = None,
+) -> tuple[pl.DataFrame, list[str]]:
+    """Load + whitelist + drop incomplete rows. extra / drop override EXTRA_FEATURES / DROP_FEATURES."""
+    features = get_ridge_features(extra, drop)
     return prepare_dataset(load_features(features_dir), features), features
 
 
@@ -165,8 +172,8 @@ def apply_scaler(X: np.ndarray, mean: np.ndarray, std: np.ndarray, z_clip: float
 
 
 
-# ============================================================================= Walk-forward folds
 
+# ============================================================================= Walk-forward folds
 
 
 def iter_ridge_folds(
@@ -182,7 +189,6 @@ def iter_ridge_folds(
     target: str = TARGET_COL,
 ) -> Iterator[RidgeFold]:
 
-
     """Yield standardized rolling (or expanding) walk-forward folds from the prepared dataset."""
     if step < test_window:
         raise ValueError("step must be >= test_window, otherwise test rows would be predicted twice")
@@ -193,6 +199,7 @@ def iter_ridge_folds(
     X = data.select(features).to_numpy().astype(np.float64)
     y = data[target].to_numpy().astype(np.float64)
     dates = data[DATE_COL].to_numpy()
+    y_prev = np.concatenate([[np.nan], y[:-1]])         # target of the previous row
     no_scale = [features.index(c) for c in (NO_SCALE_COLS if no_scale_cols is None else no_scale_cols)]
     n = len(data)
 
@@ -213,6 +220,7 @@ def iter_ridge_folds(
             y_train=y[tr_s:tr_e],
             X_test=apply_scaler(X[te_s:te_e], mean, std, z_clip),
             y_test=y[te_s:te_e],
+            y_last_known=y_prev[te_s:te_e],
             mean=mean,
             std=std,
             train_idx=np.arange(tr_s, tr_e),
@@ -225,19 +233,22 @@ def iter_ridge_folds(
 
 
 
-# ============================================================================= Main
+# ============================================================================= Smoke run:  python -m ridge_preprocessing
 
 
 if __name__ == "__main__":
-
     data, feats = load_ridge_dataset()
     folds = list(iter_ridge_folds(data, feats))
     first, last = folds[0], folds[-1]
-
     print(f"[ridge_prep] {len(folds):,} folds | train {first.train_dates[0]} -> {first.train_dates[-1]} "
           f"| first test {first.test_dates[0]} | last test {last.test_dates[-1]}")
     print(f"[ridge_prep] fold 0 train z-score mean max |.|: {np.abs(first.X_train.mean(axis=0)).max():.2e} "
           f"| std range: {first.X_train.std(axis=0).min():.3f} - {first.X_train.std(axis=0).max():.3f}")
+
+
+
+
+
 
 
 
