@@ -22,7 +22,10 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
 
+from config import LINEAR_DIR
 from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
+
+
 
 
 # ======================================================================================== CONFIG ====
@@ -33,16 +36,17 @@ from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
 # now comparable across features; re-tune it whenever TRAIN_WINDOW changes.
 
 
-RIDGE_ALPHA = 1.0
+RIDGE_ALPHA   = 100
 FIT_INTERCEPT = True
 
 # target[t] = log(vol) of session t + TARGET_HORIZON. Used only by the label-overlap guard below.
 TARGET_HORIZON = 1
 
 
-DATE_COLUMN = "session_date"
-PREDICTIONS_PATH = "ridge_predictions.csv"
-COEFFICIENTS_PATH = "ridge_coefficients.csv"
+DATE_COLUMN        = "session_date"
+
+PREDICTIONS_PATH   = LINEAR_DIR /"ridge_predictions.csv"
+COEFFICIENTS_PATH  = LINEAR_DIR /"ridge_coefficients.csv"
 
 
 
@@ -52,16 +56,20 @@ COEFFICIENTS_PATH = "ridge_coefficients.csv"
 
 def check_fold(fold: RidgeFold, reference_features: List[str], check_scaling: bool, scaling_tol: float = 1e-6) -> None:
 
+
     """Light but essential guards, run before every fit."""
     assert list(fold.features) == reference_features, "Feature list changed between folds"
+
 
     n_train, n_features = fold.X_train.shape
     assert n_features == len(fold.features) == fold.X_test.shape[1], "Feature dimension mismatch"
     assert len(fold.y_train) == n_train, "X_train / y_train length mismatch"
     assert len(fold.y_test) == len(fold.X_test) == len(fold.test_dates) > 0, "Empty or inconsistent test block"
 
+
     for name in ("X_train", "y_train", "X_test", "y_test"):
         assert np.isfinite(getattr(fold, name)).all(), f"NaN/inf in {name} (fold {fold.fold_id})"
+
 
     # Time order and purge.
     assert fold.train_dates[-1] < fold.test_dates[0], f"Training data postdates the test row (fold {fold.fold_id})"
@@ -70,6 +78,7 @@ def check_fold(fold: RidgeFold, reference_features: List[str], check_scaling: bo
     # The label of training row r is realised at the end of session r + TARGET_HORIZON. The forecast for the test
     # row is made at the end of its own session, so r + horizon <= test row  <=>  purge >= horizon - 1.
     assert purge_rows >= TARGET_HORIZON - 1, "Label overlap: increase PURGE in ridge_preprocessing"
+
 
     # The standardization window must be this training window: z-scored training columns have mean 0.
     # Switch off if NO_SCALE_COLS or Z_CLIP are used in the preprocessing.
@@ -160,10 +169,13 @@ def run_ridge_walk_forward(
 
 
 def quick_summary(predictions_df: pd.DataFrame) -> None:
+
     """RMSE of the ridge forecast vs the persistence benchmark (last realised target)."""
-    d = predictions_df.dropna(subset=["y_last_known"])
-    rmse_ridge = float(np.sqrt(np.mean((d["y_true"] - d["y_pred_ridge"]) ** 2)))
-    rmse_persist = float(np.sqrt(np.mean((d["y_true"] - d["y_last_known"]) ** 2)))
+
+    d             = predictions_df.dropna(subset=["y_last_known"])
+    rmse_ridge    = float(np.sqrt(np.mean((d["y_true"] - d["y_pred_ridge"]) ** 2)))
+    rmse_persist  = float(np.sqrt(np.mean((d["y_true"] - d["y_last_known"]) ** 2)))
+
     print(f"{len(predictions_df):,} out-of-sample sessions | RMSE ridge {rmse_ridge:.4f} | "
           f"RMSE persistence {rmse_persist:.4f} | bias {float(predictions_df['residual'].mean()):+.4f}")
 
@@ -171,12 +183,13 @@ def quick_summary(predictions_df: pd.DataFrame) -> None:
 
 
 def save_results(
-    predictions_df: pd.DataFrame,
-    coefficients_df: pd.DataFrame,
-    predictions_path: str = PREDICTIONS_PATH,
-    coefficients_path: str = COEFFICIENTS_PATH,
+    predictions_df     : pd.DataFrame,
+    coefficients_df    : pd.DataFrame,
+    predictions_path   : str = PREDICTIONS_PATH,
+    coefficients_path  : str = COEFFICIENTS_PATH,
 ) -> None:
     """Write both tables to CSV (parent folders are created if needed). The only thing saved to disk."""
+
     for output_path, table in ((predictions_path, predictions_df), (coefficients_path, coefficients_df)):
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
         table.to_csv(output_path, index=False)
@@ -202,13 +215,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
-
-
-
 
 

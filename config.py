@@ -23,14 +23,17 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path("/Users/alireza/Documents/data")
 
 # Input and output directories
-RAW_DATA_DIR = DATA_DIR / "eur" / "raw"
-PROCESSED_DATA_DIR = DATA_DIR / "eur" / "processed"
+RAW_DATA_DIR         = DATA_DIR / "eur" / "raw"
+PROCESSED_DATA_DIR   = DATA_DIR / "eur" / "processed"
+MODEL_DATA_DIR       = DATA_DIR / "eur" / "model"
+
 
 # Refined data layers
 MICRO_TICKS_DIR  = PROCESSED_DATA_DIR / "01_micro_ticks"
 RESAMPLED_DIR    = PROCESSED_DATA_DIR / "02_resampled_bars"
-FEATURE_DIR    = PROCESSED_DATA_DIR / "03_features"
+FEATURE_DIR      = PROCESSED_DATA_DIR / "03_features"
 
+LINEAR_DIR       = MODEL_DATA_DIR 
 
 
 
