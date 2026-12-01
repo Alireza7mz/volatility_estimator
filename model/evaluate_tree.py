@@ -1,6 +1,34 @@
 
 
 
+from __future__ import annotations
+
+import argparse
+import contextlib
+import importlib
+import io
+import json
+import math
+import tempfile
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+from config import MODEL_DATA_DIR
+
+
+
+def _import_sibling(module_name: str):
+    """Import a sibling module whether this file runs as part of a package or as a flat script."""
+    if __package__:
+        return importlib.import_module(f".{module_name}", package=__package__)
+    return importlib.import_module(module_name)
+
+
+
 
 """
 Deep evaluation of the tree stage (ridge + tree residual model).
@@ -34,31 +62,6 @@ Run:  python -m model.evaluate_tree [--run-dir ...] [--quick] [--no-plots] [--sk
 """
 
 
-from __future__ import annotations
-
-import argparse
-import contextlib
-import importlib
-import io
-import json
-import math
-import tempfile
-import time
-from pathlib import Path
-from typing import Dict, List, Optional, Tuple
-
-import numpy as np
-import pandas as pd
-from scipy import stats
-from config import MODEL_DATA_DIR
-
-
-
-def _import_sibling(module_name: str):
-    """Import a sibling module whether this file runs as part of a package or as a flat script."""
-    if __package__:
-        return importlib.import_module(f".{module_name}", package=__package__)
-    return importlib.import_module(module_name)
 
 
 

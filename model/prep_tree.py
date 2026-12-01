@@ -1,6 +1,18 @@
 
 
+from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional
+
+import numpy as np
+import pandas as pd
+import polars as pl
+
+import prep_linear as ridge_preprocessing_module   # same loader and same folder as the linear model
+
+from config import MODEL_DATA_DIR
 
 
 """
@@ -32,20 +44,6 @@ ones) keeps the second stage honest.
 Run standalone:  python tree_preprocessing.py
 """
 
-
-from __future__ import annotations
-
-from dataclasses import dataclass
-from pathlib import Path
-from typing import List, Optional
-
-import numpy as np
-import pandas as pd
-import polars as pl
-
-import prep_linear as ridge_preprocessing_module   # same loader and same folder as the linear model
-
-from config import MODEL_DATA_DIR
 
 
 # ============================================================================= SETTINGS (edit paths here)

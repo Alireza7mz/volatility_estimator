@@ -14,6 +14,40 @@ from config import FEATURE_DIR
 
 
 
+
+
+"""
+Ridge preprocessing: load final daily features -> whitelist -> rolling walk-forward folds,
+standardized INSIDE each training window.
+
+Everything stays in RAM: the model file imports this module, iterates over the folds, fits Ridge on
+(X_train, y_train), predicts X_test, and saves only the predictions.
+
+Per fold:
+    1. take the training rows (rolling window of TRAIN_WINDOW rows, or expanding if TRAIN_WINDOW is None)
+    2. mean / std from the TRAINING rows only (ddof=0, like sklearn's StandardScaler)
+    3. z-score the training rows AND the test rows with those same constants
+    4. the target is never standardized
+
+Rows with nulls (the warm-up of the rolling features, rows next to data gaps, partial sessions,
+the unlabeled last session) are dropped ONCE, before the folds are cut, so every window is made of
+complete rows and the fold sizes are exact.
+
+Label horizon is one session (features at row d, label = session d+1), so PURGE = 0 is correct.
+For a label that spans h sessions set PURGE = h - 1.
+
+Usage in the model file:
+    from ridge_preprocessing import load_ridge_dataset, iter_ridge_folds
+    data, features = load_ridge_dataset()
+    for fold in iter_ridge_folds(data, features):
+        model.fit(fold.X_train, fold.y_train)
+        pred = model.predict(fold.X_test)
+"""
+
+
+
+
+
 # ============================================================================= Settings
 
 FEATURES_DIR = FEATURE_DIR / "features_1d"
@@ -57,6 +91,7 @@ RIDGE_OPTIONAL = [          # reference list: copy names into EXTRA_FEATURES to 
     "dow_mon", "dow_tue", "dow_wed", "dow_thu",
 ]
 
+
 EXTRA_FEATURES: list[str] = []     # features added on top of RIDGE_CORE
 DROP_FEATURES:  list[str] = []     # features removed from RIDGE_CORE / EXTRA_FEATURES
 
@@ -64,7 +99,7 @@ DROP_FEATURES:  list[str] = []     # features removed from RIDGE_CORE / EXTRA_FE
 # ---- walk-forward -----------------------------------------------------------------------------
 
 TRAIN_WINDOW: int | None = 500     # rows in the rolling training window; None = expanding window
-MIN_TRAIN     = 250                # first training size when TRAIN_WINDOW is None
+MIN_TRAIN     = 500                # first training size when TRAIN_WINDOW is None
 TEST_WINDOW   = 1                  # rows predicted per fold
 STEP          = 1                  # rows the window moves between folds (must be >= TEST_WINDOW)
 PURGE         = 0                  # rows skipped between train end and test start
@@ -95,7 +130,9 @@ class RidgeFold:
     test_dates:    np.ndarray      # session_date of each test row
 
 
+
 # ============================================================================= Loading and preparation
+
 
 def get_ridge_features(extra: list[str] | None = None, drop: list[str] | None = None) -> list[str]:
     """RIDGE_CORE + extra - drop, order preserved, no duplicates."""
@@ -119,6 +156,7 @@ def load_features(features_dir: Path = FEATURES_DIR) -> pl.DataFrame:
     return df
 
 
+
 def prepare_dataset(df: pl.DataFrame, features: list[str], target: str = TARGET_COL) -> pl.DataFrame:
     """
     Keep valid rows, cast to Float64, drop every row with a null / NaN / inf in features or target.
@@ -140,6 +178,7 @@ def prepare_dataset(df: pl.DataFrame, features: list[str], target: str = TARGET_
     return d
 
 
+
 def load_ridge_dataset(
     features_dir: Path = FEATURES_DIR,
     extra: list[str] | None = None,
@@ -152,6 +191,7 @@ def load_ridge_dataset(
 
 # ============================================================================= Standardization (fit on train only, apply to train and test)
 
+
 def fit_scaler(X_train: np.ndarray, no_scale_idx: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
     mean = X_train.mean(axis=0)
     std  = X_train.std(axis=0, ddof=0)
@@ -161,12 +201,16 @@ def fit_scaler(X_train: np.ndarray, no_scale_idx: list[int] | None = None) -> tu
     return mean, std
 
 
+
 def apply_scaler(X: np.ndarray, mean: np.ndarray, std: np.ndarray, z_clip: float | None = Z_CLIP) -> np.ndarray:
     Z = (X - mean) / std
     return np.clip(Z, -z_clip, z_clip) if z_clip is not None else Z
 
 
+
 # ============================================================================= Walk-forward folds
+
+
 
 def iter_ridge_folds(
     data: pl.DataFrame,
@@ -226,6 +270,7 @@ def iter_ridge_folds(
         fold_idx += 1
 
 
+
 # ============================================================================= Smoke run:  python -m ridge_preprocessing
 
 
@@ -243,34 +288,3 @@ if __name__ == "__main__":
 
 
 
-
-
-
-
-"""
-Ridge preprocessing: load final daily features -> whitelist -> rolling walk-forward folds,
-standardized INSIDE each training window.
-
-Everything stays in RAM: the model file imports this module, iterates over the folds, fits Ridge on
-(X_train, y_train), predicts X_test, and saves only the predictions.
-
-Per fold:
-    1. take the training rows (rolling window of TRAIN_WINDOW rows, or expanding if TRAIN_WINDOW is None)
-    2. mean / std from the TRAINING rows only (ddof=0, like sklearn's StandardScaler)
-    3. z-score the training rows AND the test rows with those same constants
-    4. the target is never standardized
-
-Rows with nulls (the warm-up of the rolling features, rows next to data gaps, partial sessions,
-the unlabeled last session) are dropped ONCE, before the folds are cut, so every window is made of
-complete rows and the fold sizes are exact.
-
-Label horizon is one session (features at row d, label = session d+1), so PURGE = 0 is correct.
-For a label that spans h sessions set PURGE = h - 1.
-
-Usage in the model file:
-    from ridge_preprocessing import load_ridge_dataset, iter_ridge_folds
-    data, features = load_ridge_dataset()
-    for fold in iter_ridge_folds(data, features):
-        model.fit(fold.X_train, fold.y_train)
-        pred = model.predict(fold.X_test)
-"""

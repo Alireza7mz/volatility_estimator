@@ -1,18 +1,6 @@
 
 
 
-"""
-Ridge walk-forward model.
-
-Consumes the standardized, in-RAM folds produced by ridge_preprocessing.iter_ridge_folds. The window
-geometry (train window, test window, step, purge) and the standardization live ONLY in that file:
-this file fits one Ridge per fold, predicts the fold's test rows, and saves the results.
-
-    ridge_preprocessing.py  ->  Iterable[RidgeFold]  ->  run_ridge_walk_forward  ->  save_results
-"""
-
-
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,6 +12,19 @@ from sklearn.linear_model import Ridge
 
 from config import MODEL_DATA_DIR
 from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
+
+
+
+
+"""
+Ridge walk-forward model.
+
+Consumes the standardized, in-RAM folds produced by ridge_preprocessing.iter_ridge_folds. The window
+geometry (train window, test window, step, purge) and the standardization live ONLY in that file:
+this file fits one Ridge per fold, predicts the fold's test rows, and saves the results.
+
+    ridge_preprocessing.py  ->  Iterable[RidgeFold]  ->  run_ridge_walk_forward  ->  save_results
+"""
 
 
 

@@ -1,6 +1,19 @@
 
 
+from __future__ import annotations
 
+import json
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+
+import prep_tree
+from prep_tree import TreeDataset
+
+from config import MODEL_DATA_DIR
 
 
 
@@ -23,22 +36,6 @@ the moment the forecast is made).
 
 Run standalone:  python model_tree.py
 """
-
-
-from __future__ import annotations
-
-import json
-import time
-from pathlib import Path
-from typing import Dict, List, Optional
-
-import numpy as np
-import pandas as pd
-
-import prep_tree
-from prep_tree import TreeDataset
-
-from config import MODEL_DATA_DIR
 
 
 # ============================================================================= CONFIG: backend and window geometry
@@ -87,6 +84,7 @@ LIGHTGBM_HYPERPARAMETERS = {
     "force_row_wise": True,
     "verbosity": -1,
 }
+
 
 XGBOOST_HYPERPARAMETERS = {
     "objective": "reg:squarederror",   # alternative: "reg:pseudohubererror" with "huber_slope": 0.5

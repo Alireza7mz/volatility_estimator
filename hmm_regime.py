@@ -4,20 +4,13 @@ import numpy as np
 import pandas as pd
 from sklearn.preprocessing import QuantileTransformer
 from hmmlearn.hmm import GaussianHMM
-from data_loader import get_cleaned_data
 
 
 
 
-# =========================================================================
-# STEP 0: LOAD DATA
-# =========================================================================
 
 
-daily_df = get_cleaned_data(timeframe="1D")
 
-
-# =========================================================================
 # STEP 1: CALCULATE CAUSAL FEATURES
 # =========================================================================
 # f1: Rogers-Satchell Volatility Level (5-day rolling horizon)
@@ -188,27 +181,6 @@ print('✅ HMM regime file successfully saved:')
 print(f'Number of calculated records: {len(df_hmm_export)}')
 print(df_hmm_export.head())
 
-
-
-
-
-
-# # =========================================================================
-# # STEP 3: INSPECT & SAVE RESULTS
-# # =========================================================================
-
-
-# print("=== Out-of-Sample Regime Distribution ===")
-# print(features_clean['wf_regime'].value_counts(normalize=True).round(3))
-
-
-# print("\n=== Feature Averages per Sorted Regime ===")
-# print(features_clean.groupby('wf_regime')[feature_cols].mean().round(3))
-
-
-# # Save processed features and probabilities for downstream regression modeling
-# features_clean.to_csv("regimes.csv")
-# print("\n[SUCCESS] Exported features_with_regimes.csv successfully.")
 
 
 

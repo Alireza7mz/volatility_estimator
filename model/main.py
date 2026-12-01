@@ -1,18 +1,5 @@
 
 
-"""
-Temporary end-to-end runner for the volatility pipeline, with a switch per stage.
-
-    [1] ridge preprocessing + ridge model   (REAL, runs and saves)
-    [2] tree preprocessing                  (placeholder hook: runs tree_preprocessing.py if it exists)
-    [3] tree model                          (placeholder hook: runs model_lgbm.py if it exists)
-    [4] evaluation                          (short built-in ridge evaluation + hooks for the specialized files)
-
-Stages that depend on earlier ones read what they need from the output folder, so you can switch the early
-stages off and re-run only the later ones.
-
-Run:  python main_pipeline.py
-"""
 
 
 from __future__ import annotations
@@ -28,7 +15,30 @@ import pandas as pd
 
 from . import model_ridge as mr
 from . import prep_linear as rp
+from . import prep_tree as pt
+from . import model_tree as mt
 from config import MODEL_DATA_DIR
+
+
+
+
+
+"""
+End-to-end runner for the volatility pipeline, with a switch per stage.
+
+    [1] ridge preprocessing + ridge model   (runs and saves)
+    [2] tree preprocessing                  (prep_tree.py: aligns the ridge predictions with the feature table, in RAM)
+    [3] tree model                          (model_tree.py: walk-forward on the ridge residual, runs and saves)
+    [4] evaluation                          (short built-in ridge evaluation + hooks for the specialized files)
+
+Ridge outputs go to OUTPUT_ROOT / RUN_TAG, tree outputs go to OUTPUT_ROOT / TREE_RUN_TAG.
+
+Stages that depend on earlier ones read the saved ridge predictions from the ridge output folder, so you can
+switch the ridge stage off and re-run only the later ones. The tree input lives only in RAM, so if the tree
+model is on and stage [2] is off, the tree input is built automatically.
+
+Run it the same way you already run this file.
+"""
 
 
 
@@ -37,26 +47,31 @@ from config import MODEL_DATA_DIR
 
 
 RUN_RIDGE = True            # ridge preprocessing + ridge model (in RAM, then saved)
-SAVE_RIDGE_OUTPUTS = True   # write ridge_predictions.csv / ridge_coefficients.csv
-RUN_TREE_PREPROCESSING = False
-RUN_TREE_MODEL = False
-RUN_EVALUATION = True
+SAVE_RIDGE_OUTPUTS = True   # write ridge_predictions.csv / ridge_coefficients.csv (the tree stages read the CSV)
+RUN_TREE_PREPROCESSING = True
+RUN_TREE_MODEL = True
+RUN_EVALUATION = False      # ridge-only quick evaluation; the full evaluation will be added later
 
 
 # ============================================================================= SETTINGS
 
 
 OUTPUT_ROOT = Path(MODEL_DATA_DIR)
-RUN_TAG = "ridge"                   # outputs go to OUTPUT_ROOT / RUN_TAG
-TIMESTAMP_RUN_DIR = False           # True: OUTPUT_ROOT / f"{RUN_TAG}_YYYYmmdd_HHMMSS" (never overwrites)
+RUN_TAG = "ridge"                   # ridge outputs go to OUTPUT_ROOT / RUN_TAG
+TREE_RUN_TAG = "tree"               # tree outputs go to OUTPUT_ROOT / TREE_RUN_TAG
+TIMESTAMP_RUN_DIR = False           # True: ridge goes to OUTPUT_ROOT / f"{RUN_TAG}_YYYYmmdd_HHMMSS" (never overwrites)
+                                    #       and the tree goes to a TREE_RUN_TAG subfolder inside it
 
-FEATURES_DIR: Optional[Path] = None # None -> ridge_preprocessing.FEATURES_DIR
+FEATURES_DIR: Optional[Path] = None # None -> ridge_preprocessing.FEATURES_DIR (used by BOTH models)
 EXTRA_FEATURES: list[str] = []      # added to the ridge whitelist for this run
 DROP_FEATURES: list[str] = []       # removed from the ridge whitelist for this run
 
 # Optional per-run overrides. Empty = use the defaults defined in ridge_preprocessing / model_ridge.
 GEOMETRY_OVERRIDES: Dict[str, Any] = {}   # e.g. {"train_window": 500, "test_window": 1, "step": 1, "purge": 0}
 RIDGE_OVERRIDES: Dict[str, Any] = {}      # e.g. {"alpha": 10.0}
+
+# Optional tree overrides, passed to model_tree.run_tree_walk_forward. Empty = defaults defined in model_tree.
+TREE_OVERRIDES: Dict[str, Any] = {}       # e.g. {"backend": "xgboost"} or {"train_window_rows": 750}
 
 
 
@@ -72,6 +87,10 @@ def _make_output_dir() -> Path:
     out = OUTPUT_ROOT / tag
     out.mkdir(parents=True, exist_ok=True)
     return out
+
+
+def _tree_output_dir(out_dir: Path) -> Path:
+    return out_dir / TREE_RUN_TAG if TIMESTAMP_RUN_DIR else OUTPUT_ROOT / TREE_RUN_TAG
 
 
 def _load_ridge_predictions(out_dir: Path) -> pd.DataFrame:
@@ -133,50 +152,40 @@ def stage_ridge(out_dir: Path, ctx: Dict[str, Any]) -> None:
 
 
 
-# ============================================================================= Stage 2: tree preprocessing (placeholder hook)
+# ============================================================================= Stage 2: tree preprocessing
 
 
-def stage_tree_preprocessing(out_dir: Path, ctx: Dict[str, Any]) -> bool:
-    """
-    Expected contract for the future file tree_preprocessing.py:
-        build_tree_input(ridge_predictions_path: str, out_dir: str) -> Any
-    Reads the saved ridge predictions (base margin / residual target) and the tree feature whitelist, and returns
-    whatever model_lgbm.py needs (folds, a DataFrame, ...).
-    """
-    _banner("[2] TREE PREPROCESSING (placeholder)")
-    try:
-        import prep_tree as tp
-    except ImportError:
-        print("prep_tree.py not found -> skipped. Write it, then re-run with RUN_TREE_PREPROCESSING = True.")
-        return False
-    ctx["tree_input"] = tp.build_tree_input(
-        ridge_predictions_path=(out_dir / "ridge_predictions.csv").as_posix(), out_dir=out_dir.as_posix(),
+def stage_tree_preprocessing(out_dir: Path, ctx: Dict[str, Any]) -> None:
+    """Read the saved ridge predictions, align them with the feature table and build the residual label (in RAM)."""
+    _banner("[2] TREE PREPROCESSING")
+    t0 = time.time()
+
+    ridge_predictions_path = out_dir / "ridge_predictions.csv"
+    if not ridge_predictions_path.exists():
+        raise FileNotFoundError(f"{ridge_predictions_path} not found: run the ridge stage first (RUN_RIDGE = True)")
+
+    ctx["tree_input"] = pt.build_tree_input(
+        ridge_predictions_path=ridge_predictions_path.as_posix(),
+        features_directory=FEATURES_DIR or rp.FEATURES_DIR,     # same feature folder as the ridge model
     )
-    print("[2] done")
-    return True
+    print(f"[2] done in {time.time() - t0:.1f}s")
 
 
 
-# ============================================================================= Stage 3: tree model (placeholder hook)
+# ============================================================================= Stage 3: tree model
 
 
-def stage_tree_model(out_dir: Path, ctx: Dict[str, Any]) -> bool:
-    """
-    Expected contract for the future file model_lgbm.py:
-        run_tree_walk_forward(tree_input: Any, out_dir: str) -> pd.DataFrame   # also saves tree_predictions.csv
-    """
-    _banner("[3] TREE MODEL (placeholder)")
-    if "tree_input" not in ctx:
-        print("No tree input in this run (stage [2] did not run or was skipped) -> skipped.")
-        return False
-    try:
-        import model_lgbm as mt
-    except ImportError:
-        print("model_lgbm.py not found -> skipped. Write it, then re-run with RUN_TREE_MODEL = True.")
-        return False
-    ctx["tree_predictions"] = mt.run_tree_walk_forward(ctx["tree_input"], out_dir=out_dir.as_posix())
-    print("[3] done")
-    return True
+def stage_tree_model(out_dir: Path, ctx: Dict[str, Any]) -> None:
+    """Walk-forward of the tree on the ridge residual; saves the tree CSV tables and run config."""
+    if "tree_input" not in ctx:                                 # stage [2] is off: build the input now
+        stage_tree_preprocessing(out_dir, ctx)
+
+    _banner("[3] TREE MODEL: walk-forward on the ridge residual")
+    t0 = time.time()
+    ctx["tree_predictions"] = mt.run_tree_walk_forward(
+        ctx["tree_input"], out_dir=_tree_output_dir(out_dir).as_posix(), **TREE_OVERRIDES,
+    )
+    print(f"[3] done in {time.time() - t0:.1f}s")
 
 
 
@@ -242,6 +251,10 @@ def stage_evaluation(out_dir: Path, ctx: Dict[str, Any]) -> None:
 
 
 def main() -> None:
+    # Without saving, the tree would silently read an OLD ridge CSV left over from a previous run.
+    if RUN_RIDGE and not SAVE_RIDGE_OUTPUTS and (RUN_TREE_PREPROCESSING or RUN_TREE_MODEL):
+        raise ValueError("The tree stages read ridge_predictions.csv: set SAVE_RIDGE_OUTPUTS = True")
+
     t_start = time.time()
     out_dir = _make_output_dir()
     print(f"Output folder: {out_dir.resolve()}")
@@ -251,15 +264,18 @@ def main() -> None:
     if RUN_RIDGE:
         stage_ridge(out_dir, ctx); ran.append("ridge")
     if RUN_TREE_PREPROCESSING:
-        ran.append("tree_preprocessing" if stage_tree_preprocessing(out_dir, ctx) else "tree_preprocessing (skipped)")
+        stage_tree_preprocessing(out_dir, ctx); ran.append("tree_preprocessing")
     if RUN_TREE_MODEL:
-        ran.append("tree_model" if stage_tree_model(out_dir, ctx) else "tree_model (skipped)")
+        stage_tree_model(out_dir, ctx); ran.append("tree_model")
     if RUN_EVALUATION:
         stage_evaluation(out_dir, ctx); ran.append("evaluation")
 
     _banner("SUMMARY")
     print(f"Stages run: {', '.join(ran) if ran else 'none (all switches off)'} | total {time.time() - t_start:.1f}s")
     print(f"Files in {out_dir}: {sorted(p.name for p in out_dir.iterdir())}")
+    tree_dir = _tree_output_dir(out_dir)
+    if RUN_TREE_MODEL:
+        print(f"Files in {tree_dir}: {sorted(p.name for p in tree_dir.iterdir())}")
 
 
 if __name__ == "__main__":

@@ -44,9 +44,14 @@ from . import prep_linear as rp
 from config import MODEL_DATA_DIR
 
 
-# =============================================================================
-# SETTINGS
-# =============================================================================
+
+
+
+
+
+# ============================================================================= SETTINGS =============================================================================
+
+
 
 RUN_DIR                    = Path(MODEL_DATA_DIR / "ridge")
 
@@ -82,9 +87,11 @@ def banner(t: str) -> None:
     print(f"\n{'=' * 90}\n{t}\n{'=' * 90}")
 
 
-# =============================================================================
-# STATS UTILITIES
-# =============================================================================
+
+# ============================================================================= STATS UTILITIES =============================================================================
+
+
+
 def qlike(e: np.ndarray) -> np.ndarray:
     """QLIKE on variance for log-vol errors e = y - pred: r - log r - 1 with r = exp(2e)."""
     return np.exp(2 * e) - 2 * e - 1
@@ -167,9 +174,15 @@ def ljung_box(x: np.ndarray, k: int) -> float:
     return float(stats.chi2.sf(q, k))
 
 
-# =============================================================================
-# FAST RIDGE ENGINE (same math as sklearn Ridge + per-fold standardization)
-# =============================================================================
+
+
+
+
+
+# ======================================================= FAST RIDGE ENGINE (same math as sklearn Ridge + per-fold standardization) =======================================================
+
+
+
 def ridge_walk_forward(
     X: np.ndarray,
     y: np.ndarray,
@@ -235,9 +248,15 @@ def ridge_walk_forward(
     return out
 
 
-# =============================================================================
-# PART A: output diagnostics
-# =============================================================================
+
+
+
+
+
+# ============================================================================= PART A: output diagnostics =============================================================================
+
+
+
 def part_a(pred: pd.DataFrame, coef: pd.DataFrame, cfg: dict, out: Path) -> Dict[str, object]:
     banner("PART A: diagnostics from the saved outputs")
 
@@ -490,9 +509,17 @@ def part_a(pred: pd.DataFrame, coef: pd.DataFrame, cfg: dict, out: Path) -> Dict
     return res
 
 
-# =============================================================================
-# PART B: experiments with the engine
-# =============================================================================
+
+
+
+
+
+
+# ============================================================================= PART B: experiments with the engine =============================================================================
+
+
+
+
 def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, object]:
     banner("PART B: engine experiments (leakage battery, benchmarks, features, window / alpha)")
 
@@ -889,9 +916,14 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     return res
 
 
-# =============================================================================
-# PLOTS
-# =============================================================================
+
+
+
+
+# ============================================================================= PLOTS =============================================================================
+
+
+
 def make_plots(resA: dict, resB: Optional[dict], pred: pd.DataFrame, coef: pd.DataFrame, out: Path) -> None:
     import matplotlib
     matplotlib.use("Agg")
@@ -962,9 +994,13 @@ def make_plots(resA: dict, resB: Optional[dict], pred: pd.DataFrame, coef: pd.Da
     print(f"Plots saved in {pdir}")
 
 
-# =============================================================================
-# MAIN
-# =============================================================================
+
+
+
+# ============================================================================= MAIN =============================================================================
+
+
+
 def scorecard(out: Path) -> None:
     banner("SCORECARD")
     sc = pd.DataFrame(SCORE)
