@@ -33,8 +33,6 @@ MICRO_TICKS_DIR  = PROCESSED_DATA_DIR / "01_micro_ticks"
 RESAMPLED_DIR    = PROCESSED_DATA_DIR / "02_resampled_bars"
 FEATURE_DIR      = PROCESSED_DATA_DIR / "03_features"
 
-LINEAR_DIR       = MODEL_DATA_DIR 
-
 
 
 # ------------------------------------------------------------------------ 2. Operational Parameters

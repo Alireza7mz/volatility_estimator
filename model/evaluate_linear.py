@@ -41,16 +41,16 @@ import pandas as pd
 from scipy import stats
 
 from . import prep_linear as rp
-from config import LINEAR_DIR
+from config import MODEL_DATA_DIR
 
 
 # =============================================================================
 # SETTINGS
 # =============================================================================
 
-RUN_DIR                    = Path(LINEAR_DIR / "ridge")
+RUN_DIR                    = Path(MODEL_DATA_DIR / "ridge")
 
-FEATURES_DIR: Optional[Path] = None             # None -> ridge_preprocessing.FEATURES_DIR
+FEATURES_DIR:Optional[Path] = None             # None -> ridge_preprocessing.FEATURES_DIR
 
 RUN_PART_B                 = True
 MAKE_PLOTS                 = True

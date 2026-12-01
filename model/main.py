@@ -28,7 +28,7 @@ import pandas as pd
 
 from . import model_ridge as mr
 from . import prep_linear as rp
-from config import LINEAR_DIR
+from config import MODEL_DATA_DIR
 
 
 
@@ -46,7 +46,7 @@ RUN_EVALUATION = True
 # ============================================================================= SETTINGS
 
 
-OUTPUT_ROOT = Path(LINEAR_DIR)
+OUTPUT_ROOT = Path(MODEL_DATA_DIR)
 RUN_TAG = "ridge"                   # outputs go to OUTPUT_ROOT / RUN_TAG
 TIMESTAMP_RUN_DIR = False           # True: OUTPUT_ROOT / f"{RUN_TAG}_YYYYmmdd_HHMMSS" (never overwrites)
 

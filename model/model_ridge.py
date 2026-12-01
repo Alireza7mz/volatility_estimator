@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
 
-from config import LINEAR_DIR
+from config import MODEL_DATA_DIR
 from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
 
 
@@ -45,8 +45,8 @@ TARGET_HORIZON = 1
 
 DATE_COLUMN        = "session_date"
 
-PREDICTIONS_PATH   = LINEAR_DIR /"ridge_predictions.csv"
-COEFFICIENTS_PATH  = LINEAR_DIR /"ridge_coefficients.csv"
+PREDICTIONS_PATH   = MODEL_DATA_DIR /"ridge_predictions.csv"
+COEFFICIENTS_PATH  = MODEL_DATA_DIR /"ridge_coefficients.csv"
 
 
 
