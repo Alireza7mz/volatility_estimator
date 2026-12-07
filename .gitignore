@@ -5,3 +5,6 @@ __pycache__/
 *.parquet
 .env
 .tmp/
+
+!outputs/
+!outputs/**
