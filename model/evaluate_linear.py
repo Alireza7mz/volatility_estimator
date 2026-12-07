@@ -1,5 +1,24 @@
 
 
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+from . import prep_linear as rp
+from config import MODEL_DATA_DIR
+
+
+
+
 """
 Deep evaluation of the ridge walk-forward.
 
@@ -27,25 +46,6 @@ Run:  python evaluate_linear_deep.py [--run-dir outputs/ridge_test] [--quick] [-
 """
 
 
-from __future__ import annotations
-
-import argparse
-import json
-import math
-import time
-from pathlib import Path
-from typing import Dict, List, Optional
-
-import numpy as np
-import pandas as pd
-from scipy import stats
-
-from . import prep_linear as rp
-from config import MODEL_DATA_DIR
-
-
-
-
 
 
 
@@ -57,14 +57,18 @@ RUN_DIR                    = Path(MODEL_DATA_DIR / "ridge")
 
 FEATURES_DIR:Optional[Path] = None             # None -> ridge_preprocessing.FEATURES_DIR
 
+
 RUN_PART_B                 = True
 MAKE_PLOTS                 = True
 QUICK                      = False              # True: fewer windows / alphas / permutations
+
 
 CANDIDATE_EXTRAS           = [
     "jshare_d", "har_ewma", "act_std_22d_log", "liq_spread_rel_5d", "liq_depth_rel_5d",
     "dow_mon", "dow_tue", "dow_wed", "dow_thu",
 ]
+
+
 WINDOWS                    = [120, 250, 500, 750, 1000, None]   # None = expanding
 ALPHAS                     = [0.01, 0.1, 1.0, 10.0, 100.0, 1000.0]
 PURGES                     = [0, 1, 2, 5, 10, 22]
@@ -97,6 +101,8 @@ def qlike(e: np.ndarray) -> np.ndarray:
     return np.exp(2 * e) - 2 * e - 1
 
 
+
+
 def metrics(y: np.ndarray, p: np.ndarray) -> Dict[str, float]:
     e   = y - p
     sst = np.sum((y - y.mean()) ** 2)
@@ -111,6 +117,8 @@ def metrics(y: np.ndarray, p: np.ndarray) -> Dict[str, float]:
     }
 
 
+
+
 def nw_var_mean(u: np.ndarray, lags: int) -> float:
     u = u - u.mean()
     n = len(u)
@@ -118,6 +126,8 @@ def nw_var_mean(u: np.ndarray, lags: int) -> float:
     for l in range(1, lags + 1):
         s += 2 * (1 - l / (lags + 1)) * (u[l:] @ u[:-l]) / n
     return s / n
+
+
 
 
 def dm_test(loss_model: np.ndarray, loss_bench: np.ndarray) -> Dict[str, float]:
@@ -134,6 +144,8 @@ def dm_test(loss_model: np.ndarray, loss_bench: np.ndarray) -> Dict[str, float]:
     }
 
 
+
+
 def ols_hac(X: np.ndarray, y: np.ndarray, lags: int):
     b     = np.linalg.lstsq(X, y, rcond=None)[0]
     u     = y - X @ b
@@ -145,6 +157,8 @@ def ols_hac(X: np.ndarray, y: np.ndarray, lags: int):
     xtxi = np.linalg.inv(X.T @ X)
     cov  = xtxi @ omega @ xtxi
     return b, np.sqrt(np.diag(cov)), cov
+
+
 
 
 def mincer_zarnowitz(y: np.ndarray, p: np.ndarray) -> Dict[str, float]:
@@ -161,10 +175,14 @@ def mincer_zarnowitz(y: np.ndarray, p: np.ndarray) -> Dict[str, float]:
     }
 
 
+
+
 def acf(x: np.ndarray, nlags: int) -> np.ndarray:
     x = x - x.mean()
     d = x @ x
     return np.array([x[l:] @ x[:-l] / d for l in range(1, nlags + 1)])
+
+
 
 
 def ljung_box(x: np.ndarray, k: int) -> float:
@@ -172,8 +190,6 @@ def ljung_box(x: np.ndarray, k: int) -> float:
     n = len(x)
     q = n * (n + 2) * np.sum(r ** 2 / (n - np.arange(1, k + 1)))
     return float(stats.chi2.sf(q, k))
-
-
 
 
 
@@ -549,6 +565,9 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     Xc    = X_all[:, cix]
     res: Dict[str, object] = {}
 
+
+
+
     # ---- B0 engine reproduces the production predictions --------------------------------
     print("\nB0. Does the evaluation engine reproduce the saved predictions?")
     yc     = data_c[rp.TARGET_COL].to_numpy().astype(float)
@@ -561,6 +580,11 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     flag("engine == saved predictions (same data / window / alpha / purge)",
          "PASS" if len(common) == len(saved) and diff < 1e-7 else "WARN",
          f"max abs diff {diff:.2e} on {len(common)}/{len(saved)} rows (window {window}, alpha {alpha}, purge {purge_cfg})")
+
+
+
+
+
 
     # ---- B1 leakage battery -------------------------------------------------------------
     print("\nB1. Leakage battery (purge in the run: %d)" % purge_cfg)
@@ -680,6 +704,11 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     pd.DataFrame(lk).to_csv(out / "leakage_tests.csv", index=False)
     res["r2_shift"] = pl_rows
 
+
+
+
+
+
     # ---- B2 benchmarks (same rows as the production run) --------------------------------
     print("\nB2. Benchmarks on identical rows")
     start = window + purge_cfg
@@ -723,6 +752,10 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
             FINDINGS.append(f"Ridge is significantly WORSE than plain HAR-OLS (RMSE {gain:+.2%}, DM p={p_row['p']:.3f}): the extra features / shrinkage cost accuracy at this window.")
         elif not better:
             FINDINGS.append(f"Ridge is not clearly better than plain HAR-OLS (RMSE {gain:+.2%}, DM p={p_row['p']:.2f}): extra features have not paid off yet.")
+
+
+
+
 
     # ---- B3 feature analysis ------------------------------------------------------------
     print("\nB3. Feature analysis (all runs on identical rows)")
@@ -778,6 +811,8 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     if helpful_add:
         FINDINGS.append(f"Candidates that improve RMSE when added: {helpful_add}.")
 
+
+
     # permutation importance and variance share (production features, details run)
     det       = ridge_walk_forward(Xc, y, window, alpha, purge_cfg, details=True)
     ok        = np.isfinite(det["pred"])
@@ -821,6 +856,9 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
         FINDINGS.append(f"Effective persistence is low ({persistence.mean():.2f}): the ridge shrinks toward the window mean. Check alpha / window.")
     res["persistence"] = pd.Series(persistence, index=dates[ok])
     res["cond"] = pd.Series(cond, index=dates[ok])
+
+
+
 
     # ---- B4 window x alpha sweep --------------------------------------------------------
     print("\nB4. Training window x alpha sweep (identical OOS rows for every setting)")
@@ -883,6 +921,9 @@ def part_b(pred: pd.DataFrame, cfg: dict, resA: dict, out: Path) -> Dict[str, ob
     print(wyt.round(4).to_string())
     wyt.to_csv(out / "window_by_year.csv")
     res["window_year"] = wyt
+
+
+
 
     # ---- B5 residual screen ----------------------------------------------------------------------------------------
     print("\nB5. Residual screen: which columns of the feature table still correlate with the production residuals?")

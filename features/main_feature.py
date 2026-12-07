@@ -8,7 +8,7 @@ from pathlib import Path
 
 import polars as pl
 
-from config import FEATURE_DIR
+from config import FEATURE_DIR , ASSETS
 
 
 
@@ -33,7 +33,7 @@ from .feat_calender import add_weekday_dummies, add_session_shares
 
 
 
-SYMBOL     = "EURUSD"
+SYMBOL     = "GBPUSD"
 KEY_COLUMN = "session_date"          # unique, ascending, the only time key
 
 

@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
-import prep_linear as ridge_preprocessing_module   # same loader and same folder as the linear model
+from . import prep_linear as ridge_preprocessing_module   # same loader and same folder as the linear model
 
 from config import MODEL_DATA_DIR
 
@@ -82,15 +82,20 @@ TREE_FEATURES_WITHOUT_RANGE = [
     "tick_per_vol_1d", "tick_per_vol_5d",
     "rv_share_asia", "rv_share_london", "rv_share_ny",
     "rv_top3_share", "rv_max_share", "rv_tick_ratio",
-    # liquidity
-    "liq_spread_rel_1d", "liq_spread_rel_5d", "liq_depth_rel_1d", "liq_depth_rel_5d",
-    "liq_spread_acc_1d_5d",
-    "liq_spread_per_act_rel_1d", "liq_act_per_depth_rel_1d", "liq_spread_per_vol_rel_1d",
-    "liq_quote_churn_rel_1d",
-    "liq_max_gap_log_1d", "liq_gap_bars_1d",
+
     # calendar of the TARGET session (known in advance)
     "target_dow",
 ]
+
+
+
+
+# # liquidity
+# "liq_spread_rel_1d", "liq_spread_rel_5d", "liq_depth_rel_1d", "liq_depth_rel_5d",
+# "liq_spread_acc_1d_5d",
+# "liq_spread_per_act_rel_1d", "liq_act_per_depth_rel_1d", "liq_spread_per_vol_rel_1d",
+# "liq_quote_churn_rel_1d",
+# "liq_max_gap_log_1d", "liq_gap_bars_1d",
 
 
 

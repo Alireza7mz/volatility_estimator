@@ -14,7 +14,7 @@ MEMORY_LIMIT = "4GB"   # DuckDB spills to disk above this instead of using ~80% 
 THREADS = None         # None = all cores; set e.g. 4 to lower CPU / memory pressure
 
 
-def load_and_cache_raw_ticks(symbol: str = "EURUSD") -> None:
+def load_and_cache_raw_ticks(symbol: str = ASSETS) -> None:
     """
     Load raw files (CSV or Parquet) using DuckDB.
     Converts timestamps to UTC (drops TZ info), scales volumes (millions -> units),

@@ -45,7 +45,7 @@ Run standalone:  python model_tree.py
 MODEL_BACKEND = "lightgbm"            # "lightgbm" or "xgboost"
 OUTPUT_DIRECTORY = Path( MODEL_DATA_DIR / "tree" )
 
-TRAIN_WINDOW_ROWS = 500               # rolling window (rows = sessions); None = expanding from MIN_TRAIN_ROWS
+TRAIN_WINDOW_ROWS = 750               # rolling window (rows = sessions); None = expanding from MIN_TRAIN_ROWS
 MIN_TRAIN_ROWS = 500                  # first training size when TRAIN_WINDOW_ROWS is None
 TEST_WINDOW_ROWS = 1                  # rows predicted by each fit
 STEP_ROWS = 1                         # rows the window moves between refits (must be >= TEST_WINDOW_ROWS)
@@ -170,6 +170,8 @@ def run_tree_walk_forward(
     if hyperparameters is None:
         hyperparameters = dict(LIGHTGBM_HYPERPARAMETERS if backend == "lightgbm" else XGBOOST_HYPERPARAMETERS)
 
+
+
     aligned_table = tree_input.aligned_table
     feature_names = tree_input.feature_names
     number_of_features = len(feature_names)
@@ -178,22 +180,30 @@ def run_tree_walk_forward(
     session_date_series = aligned_table["session_date"]
     number_of_rows = len(aligned_table)
 
+
     window_rows = train_window_rows if train_window_rows is not None else min_train_rows
     assert number_of_rows > window_rows + purge_rows, "not enough aligned rows for one training window plus a test row"
+
+
 
     prediction_records: List[Dict] = []
     importance_records: List[Dict] = []
     diagnostic_records: List[Dict] = []
+
 
     fold_id = 0
     test_start_row = window_rows + purge_rows
     walk_forward_started_at = time.time()
     expected_number_of_folds = int(np.ceil((number_of_rows - test_start_row) / step_rows))
 
+
+
+
     while test_start_row < number_of_rows:
         test_end_row = min(test_start_row + test_window_rows, number_of_rows)
         train_end_row = test_start_row - purge_rows
         train_start_row = train_end_row - train_window_rows if train_window_rows is not None else 0
+
 
 
         # ---- positional leakage guards -------------------------------------------------------------------------
@@ -210,6 +220,7 @@ def run_tree_walk_forward(
             assert len(train_features) == train_window_rows, "training window length drifted"
 
 
+
         # ---- fit (fresh model, no warm start, no early stopping) and predict --------------------------------------
         fit_started_at = time.time()
         tree_model = build_regressor(backend, hyperparameters)
@@ -221,6 +232,7 @@ def run_tree_walk_forward(
         total_gain_per_feature = get_total_gain_per_feature(tree_model, backend, number_of_features)
         train_rmse_if_predicting_zero = float(np.sqrt(np.mean(train_residual_target.to_numpy() ** 2)))
         train_rmse_after_tree = float(np.sqrt(np.mean((train_residual_target.to_numpy() - predicted_residual_for_train_rows) ** 2)))
+
 
 
         # ---- one record per predicted row --------------------------------------------------------------------------
@@ -245,6 +257,7 @@ def run_tree_walk_forward(
                 "train_end_date": session_date_series.iloc[train_end_row - 1],
             })
 
+
         importance_records.append({"session_date": session_date_series.iloc[test_start_row], "fold_id": fold_id,
                                    **dict(zip(feature_names, total_gain_per_feature.tolist()))})
         diagnostic_records.append({
@@ -263,6 +276,7 @@ def run_tree_walk_forward(
             "fit_seconds": fit_seconds,
         })
 
+
         if fold_id % PROGRESS_PRINT_EVERY_FOLDS == 0:
             elapsed = time.time() - walk_forward_started_at
             print(f"[tree] fold {fold_id + 1:>5,} / {expected_number_of_folds:,} | session {session_date_series.iloc[test_start_row]:%Y-%m-%d} "
@@ -271,13 +285,17 @@ def run_tree_walk_forward(
         fold_id += 1
         test_start_row += step_rows
 
+
+
     predictions_table = pd.DataFrame(prediction_records)
     importance_table = pd.DataFrame(importance_records)
     diagnostics_table = pd.DataFrame(diagnostic_records)
 
+
     assert len(predictions_table) > 0, "no predictions produced"
     assert predictions_table["hybrid_prediction"].notna().all(), "NaN predictions present"
     assert predictions_table["session_date"].is_unique, "a session was predicted more than once"
+
 
     if save_outputs:
         save_tree_outputs(predictions_table, importance_table, diagnostics_table, tree_input, backend, hyperparameters,
@@ -305,6 +323,7 @@ def build_importance_summary(importance_table: pd.DataFrame, feature_names: List
     }).sort_values("mean_gain_share", ascending=False)
 
 
+
 def save_tree_outputs(predictions_table, importance_table, diagnostics_table, tree_input: TreeDataset, backend: str,
                       hyperparameters: Dict, geometry: Dict, output_directory: Path) -> None:
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -318,6 +337,7 @@ def save_tree_outputs(predictions_table, importance_table, diagnostics_table, tr
                   "feature_names": tree_input.feature_names, "dataset_metadata": tree_input.metadata}
     (output_directory / "tree_run_config.json").write_text(json.dumps(run_config, indent=2, default=str))
     print(f"Saved importance summary and run config -> {output_directory}")
+
 
 
 def print_quick_summary(predictions_table: pd.DataFrame, diagnostics_table: pd.DataFrame) -> None:

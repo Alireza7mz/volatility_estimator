@@ -2,7 +2,7 @@
 
 # config.py
 """
-Configuration for the EURUSD tick-data preprocessing pipeline.
+Configuration for the tick-data preprocessing pipeline.
 
 Contains paths, operational parameters, and helper functions for
 loading raw data and saving processed outputs.
@@ -33,6 +33,8 @@ MICRO_TICKS_DIR  = PROCESSED_DATA_DIR / "01_micro_ticks"
 RESAMPLED_DIR    = PROCESSED_DATA_DIR / "02_resampled_bars"
 FEATURE_DIR      = PROCESSED_DATA_DIR / "03_features"
 
+
+RAW_FILES        = "GBPUSD_*.parquet"
 
 
 # ------------------------------------------------------------------------ 2. Operational Parameters

@@ -1,5 +1,18 @@
 
 
+from __future__ import annotations
+
+import math
+import time
+
+import polars as pl
+
+from config import RESAMPLED_DIR , RAW_FILES , ASSETS
+
+
+
+
+
 
 """
 Build Daily Bars from 5m Bars
@@ -38,19 +51,12 @@ Changes vs. the previous version:
             and a full validation block.
 """
 
-from __future__ import annotations
-
-import math
-import time
-
-import polars as pl
-
-from config import RESAMPLED_DIR
 
 
-# =============================================================================
-# Constants (5-minute bars anchored at 17:00 ET -> 288 slots per session)
-# =============================================================================
+
+
+# ============================================================================= Constants (5-minute bars anchored at 17:00 ET -> 288 slots per session)
+
 
 SLOTS_PER_DAY = 288
 ASIA = (0, 119)        # 17:00 - 03:00 ET
@@ -79,9 +85,9 @@ _INT_SUM_COLS = {
 }
 
 
-# =============================================================================
-# Realized-variance family
-# =============================================================================
+
+# ============================================================================= Realized-variance family
+
 
 def _add_rv_family(df: pl.DataFrame, prefix: str, open_col: str, close_col: str) -> pl.DataFrame:
     """
@@ -173,7 +179,7 @@ def build_daily_bars():
     out_dir = RESAMPLED_DIR / "time_bars_1d"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    files = sorted(bars_dir.glob("EURUSD_*.parquet"))
+    files = sorted(bars_dir.glob(RAW_FILES))
     if not files:
         raise FileNotFoundError(f"No 5m files found in {bars_dir}")
 
@@ -339,9 +345,10 @@ def build_daily_bars():
 
     # 7. Partition and save by month
     print("Saving partitioned files...")
+    asset_symbol = ASSETS[0]
     daily = daily.with_columns(pl.col("session_date").dt.strftime("%Y-%m").alias("_ym"))
     for (month_str,), g in daily.group_by("_ym", maintain_order=True):
-        out_path = out_dir / f"EURUSD_time_bars_1d_{month_str}.parquet"
+        out_path = out_dir / f"{asset_symbol}_time_bars_1d_{month_str}.parquet"
         g.drop("_ym").write_parquet(out_path.as_posix(), compression="zstd")
         print(f"  [{month_str}] Saved {len(g):,} daily bars -> {out_path.name}")
 

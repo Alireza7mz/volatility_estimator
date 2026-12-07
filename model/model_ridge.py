@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 
 from config import MODEL_DATA_DIR
-from prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
+from .prep_linear import RidgeFold, iter_ridge_folds, load_ridge_dataset
 
 
 

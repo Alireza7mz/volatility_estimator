@@ -6,12 +6,12 @@
 from pathlib import Path
 import polars as pl
 
-from config import RESAMPLED_DIR
+from config import RESAMPLED_DIR , RAW_FILES
 
 
 def load_daily_bars(
     bar_type: str = "time_bars_1d",
-    pattern: str = "EURUSD_*.parquet",
+    pattern: str = RAW_FILES,
     base_dir: Path | None = None,
 ) -> pl.DataFrame:
     """

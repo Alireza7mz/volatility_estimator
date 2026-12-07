@@ -30,6 +30,8 @@ def _import_sibling(module_name: str):
 
 
 
+
+
 """
 Deep evaluation of the tree stage (ridge + tree residual model).
 
@@ -561,7 +563,7 @@ def execute_tree_run(
             hyperparameters=dict(hyperparameters),
             train_window_rows=train_window_rows,
             min_train_rows=min_train_rows,
-            test_window_rows=1,
+            test_window_rows=step_rows,
             step_rows=step_rows,
             purge_rows=purge_rows,
             save_outputs=keep_importance,
@@ -726,8 +728,8 @@ def part_b(predictions: pd.DataFrame, config: dict, results_a: dict, out_dir: Pa
                 hyperparameters=dict(hyperparameters),
                 train_window_rows=production_window,
                 min_train_rows=min_train_rows,
-                test_window_rows=geometry.get("test_window_rows", 1),
-                step_rows=geometry.get("step_rows", 1),
+                test_window_rows=geometry.get("test_window_rows", 5),
+                step_rows=geometry.get("step_rows", 5),
                 purge_rows=geometry.get("purge_rows", 0),
                 save_outputs=False,
             )

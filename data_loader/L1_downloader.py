@@ -15,7 +15,7 @@ from dukascopy_python.instruments import (
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-RAW_DIR = Path("/Users/alireza/Documents/data/gbp/raw")
+RAW_DIR = Path("/Users/alireza/Documents/data/jpy/raw")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -57,7 +57,7 @@ def download_monthly_ticks(symbol, start_year, start_month, end_year, end_month)
 
     try:
       df_raw = dukascopy_python.fetch(
-          instrument=INSTRUMENT_FX_MAJORS_GBP_USD,
+          instrument=INSTRUMENT_FX_MAJORS_USD_JPY,
           interval=dukascopy_python.INTERVAL_TICK,
           offer_side=dukascopy_python.OFFER_SIDE_BID,
           start=month_start,
@@ -86,10 +86,10 @@ def download_monthly_ticks(symbol, start_year, start_month, end_year, end_month)
 # 2. Full control over the time range and symbols is done only in this section
 if __name__ == "__main__":
   download_monthly_ticks(
-      symbol="GBPUSD",
+      symbol="JPYUSD",
       start_year=2012,
-      start_month=5, 
-      end_year=2020,
-      end_month=12,  
+      start_month=1, 
+      end_year=2026,
+      end_month=11,  
   )
 

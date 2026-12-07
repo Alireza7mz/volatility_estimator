@@ -1,5 +1,23 @@
 
 
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+import polars as pl
+
+from config import (
+    ASSETS,
+    MICRO_TICKS_DIR,
+    TIME_BAR_TIMEFRAME,
+    SESSION_TZ,
+    SESSION_CUTOFF_HOUR,
+    time_bars_path,
+)
+
+
+
 
 """
 Stage 2B - Intraday Time Bars
@@ -26,26 +44,9 @@ Usage:
     python -m data_loader.D2_time_builder
 """
 
-from __future__ import annotations
-
-import time
-from pathlib import Path
-
-import polars as pl
-
-from config import (
-    ASSETS,
-    MICRO_TICKS_DIR,
-    TIME_BAR_TIMEFRAME,
-    SESSION_TZ,
-    SESSION_CUTOFF_HOUR,
-    time_bars_path,
-)
 
 
-# =============================================================================
-# 1. Constants & Schema
-# =============================================================================
+# ============================================================================= 1. Constants & Schema
 
 BAR_SCHEMA: list[str] = [
     "bar_id",
@@ -150,9 +151,11 @@ def _timeframe_minutes(timeframe: str) -> int:
     raise ValueError(f"Unsupported intraday timeframe: {timeframe}")
 
 
-# =============================================================================
-# 2. Data Loading
-# =============================================================================
+
+
+
+# ============================================================================= # 2. Data Loading
+
 
 def list_enriched_files(asset: str) -> list[Path]:
     """Sorted monthly enriched tick files for the asset (one chunk each)."""
@@ -166,9 +169,11 @@ def list_enriched_files(asset: str) -> list[Path]:
     return files
 
 
-# =============================================================================
-# 3. Time Bar Construction (Intraday only)
-# =============================================================================
+
+
+
+# ============================================================================= 3. Time Bar Construction (Intraday only)
+
 
 def _build_intraday_bars(lf: pl.LazyFrame, timeframe: str) -> pl.LazyFrame:
     """Build intraday bars anchored to the session open (SESSION_CUTOFF_HOUR ET)."""
@@ -221,10 +226,10 @@ def _build_intraday_bars(lf: pl.LazyFrame, timeframe: str) -> pl.LazyFrame:
     return bars.drop(["_vwap_num", "_rv_sq_sum"])
 
 
-# =============================================================================
-# 4. Validation
-# =============================================================================
 
+# ============================================================================= 4. Validation
+
+ 
 def validate_time_bars(df: pl.DataFrame, timeframe: str = TIME_BAR_TIMEFRAME) -> None:
     """Validate the constructed intraday time bars."""
     print(f"\n{'='*60}")
@@ -317,9 +322,11 @@ def validate_time_bars(df: pl.DataFrame, timeframe: str = TIME_BAR_TIMEFRAME) ->
     print(f"{'='*60}\n")
 
 
-# =============================================================================
-# 5. Save Checkpoint
-# =============================================================================
+
+
+
+# ============================================================================= 5. Save Checkpoint
+
 
 def save_monthly_bars(df: pl.DataFrame, asset: str, timeframe: str, month_str: str) -> None:
     output_path = time_bars_path(asset, month_str, timeframe)
@@ -327,9 +334,9 @@ def save_monthly_bars(df: pl.DataFrame, asset: str, timeframe: str, month_str: s
     print(f"  [Time Bars {timeframe}] {month_str}: {len(df):,} bars -> {output_path.name}")
 
 
-# =============================================================================
-# 6. Main
-# =============================================================================
+
+# ============================================================================= 6. Main
+
 
 def main() -> None:
     total_start = time.time()
